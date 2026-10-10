@@ -1,0 +1,95 @@
+import React, { useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import './style.css';
+
+const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
+
+async function request(path, options) {
+  const response = await fetch(`${API}${path}`, options);
+  let data;
+  try { data = await response.json(); } catch { data = {}; }
+  if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
+  return data;
+}
+
+function App() {
+  const [profile, setProfile] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [filter, setFilter] = useState('all');
+
+  useEffect(() => {
+    Promise.all([request('/profile'), request('/jobs')])
+      .then(async ([p, j]) => {
+        setProfile(p); setJobs(j.jobs);
+        if (p.uploaded) {
+          setBusy('Finding internships');
+          try {
+            const result = await request('/jobs/refresh', { method: 'POST' });
+            setJobs((await request('/jobs')).jobs);
+            setNotice(`Checked ${result.boards.length} boards · ${result.new} new internships found`);
+          } catch (e) { setError(e.message); }
+          finally { setBusy(''); }
+        }
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+
+  async function refresh() {
+    setBusy('Finding internships'); setError(''); setNotice('');
+    try {
+      const result = await request('/jobs/refresh', { method: 'POST' });
+      const listing = await request('/jobs');
+      setJobs(listing.jobs);
+      setNotice(`Checked ${result.boards.length} boards · ${result.new} new internships found${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(''); }
+  }
+
+  async function upload(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setBusy('Reading your resume'); setError(''); setNotice('');
+    try {
+      const form = new FormData(); form.append('file', file);
+      const p = await request('/resume', { method: 'POST', body: form });
+      setProfile(p);
+      setBusy('Finding internships');
+      const result = await request('/jobs/refresh', { method: 'POST' });
+      const listing = await request('/jobs');
+      setJobs(listing.jobs);
+      setNotice(`Resume added · ${result.new} new internships found`);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(''); event.target.value = ''; }
+  }
+
+  async function analyze(id) {
+    setBusy(`Analyzing job ${id}`); setError('');
+    try {
+      const updated = await request(`/jobs/${id}/analyze`, { method: 'POST' });
+      setJobs((current) => [...current.map((job) => job.id === id ? updated : job)].sort((a, b) => (b.score || 0) - (a.score || 0)));
+    } catch (e) { setError(e.message); }
+    finally { setBusy(''); }
+  }
+
+  const visible = jobs.filter((job) => filter === 'all' || (filter === 'strong' && job.score >= 60));
+  return <div className="shell">
+    <header className="topbar"><div className="brand"><span className="brand-mark">✳</span> Internship Atlas</div><span className="top-note">A clearer path to your next opportunity</span></header>
+    <main>
+      <section className="hero"><div className="eyebrow">PERSONAL INTERNSHIP DISCOVERY</div><h1>Find the roles that<br/><em>fit your story.</em></h1><p>One resume. Fresh internships. Clear reasons for every match.</p></section>
+      <section className="upload-panel" aria-label="Resume upload"><div><div className="section-kicker">01 / YOUR PROFILE</div><h2>{profile?.uploaded ? 'Your resume is ready' : 'Start with your resume'}</h2><p>{profile?.uploaded ? `${profile.filename} · ${profile.skills?.length || 0} recognized skills` : 'Upload a text based PDF or TXT resume. We’ll find and rank internships automatically.'}</p></div><label className={`upload-button ${busy ? 'disabled' : ''}`}>{profile?.uploaded ? 'Replace resume' : 'Choose resume'}<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={upload} disabled={!!busy}/><span aria-hidden="true">↗</span></label></section>
+      {profile?.uploaded && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" disabled={!!busy} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
+      {jobs.length > 0 && <div className="filters"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All roles</button><button className={filter === 'strong' ? 'active' : ''} onClick={() => setFilter('strong')}>60+ matches</button></div>}
+      <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags">{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button onClick={() => analyze(job.id)} disabled={!!busy}>{job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
+      {jobs.length === 0 && !busy && <div className="empty">No internships found yet. Try “Refresh jobs” to check the configured boards.</div>}</>}
+      {busy && <div className="message" role="status"><span className="spinner"/> {busy}…</div>}
+      {notice && <div className="message success" role="status">{notice}</div>}
+      {error && <div className="message error" role="alert">{error}</div>}
+    </main><footer><span>INTERNSHIP ATLAS</span><span>Built for thoughtful career moves.</span></footer>
+  </div>;
+}
+
+createRoot(document.getElementById('root')).render(<App />);
+

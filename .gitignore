@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+frontend/dist/
+data/
+.env
+*.db
+*.pyc
+.npm-cache/
+backend/test-tmp/
+backend/pytest-cache-files-*/
+
