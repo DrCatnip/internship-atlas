@@ -55,3 +55,22 @@ def test_reject_unreadable_resume(client: TestClient):
     response = client.post("/resume", files={"file": ("blank.pdf", io.BytesIO(b"not a pdf"), "application/pdf")})
     assert response.status_code == 400
     assert client.get("/profile").json() == {"uploaded": False}
+
+
+def test_partial_source_failure_keeps_successful_results(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    import httpx
+
+    monkeypatch.setenv("GREENHOUSE_BOARDS", "good,broken,good")
+
+    async def fake_fetch(_client, board):
+        if board == "broken":
+            raise httpx.ConnectError("Unavailable")
+        return [{"source_key": "greenhouse:good:1", "company": "Good", "title": "Python Intern", "description": "Python SQL", "url": "https://example.com/1", "content_hash": "one"}]
+
+    monkeypatch.setattr("app.main.fetch_board", fake_fetch)
+    client.post("/resume", files={"file": ("resume.txt", b"Python and SQL developer with several software projects and experience building web applications.", "text/plain")})
+    result = client.post("/jobs/refresh")
+    assert result.status_code == 200
+    assert result.json()["boards"] == ["good", "broken"]
+    assert result.json()["sources"] == [{"board": "good", "count": 1, "status": "checked"}, {"board": "broken", "count": 0, "status": "unavailable"}]
+    assert client.get("/jobs").json()["coverage"] == [{"board": "good", "count": 1}, {"board": "broken", "count": 0}]

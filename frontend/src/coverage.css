@@ -1,0 +1,6 @@
+.coverage{border:1px solid #d7d9d1;padding:20px 24px;margin-bottom:22px}
+.coverage>strong{font-size:13px;color:#365441}
+.coverage>p{font-size:12px;color:#68766b;line-height:1.6;margin:7px 0 14px}
+.coverage>div{display:flex;gap:8px;flex-wrap:wrap}
+.coverage span{font-size:11px;background:#edf0e8;padding:7px 10px;text-transform:capitalize}
+.coverage b{margin-left:9px;font-weight:600;color:#426749}

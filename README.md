@@ -27,7 +27,7 @@ Open `http://127.0.0.1:5173`. Upload a text-based PDF or UTF-8 TXT resume. The u
 ## How it works
 
 - `backend/app/resume.py` extracts PDF text locally and recognizes a fixed set of technical skills.
-- `backend/app/ingest/greenhouse.py` uses Greenhouse's public board API. Change `GREENHOUSE_BOARDS` in `.env` to a comma-separated list of board slugs that matter to you. The defaults are examples and may change their ATS provider or have no current internship postings.
+- `backend/app/ingest/greenhouse.py` uses Greenhouse's public board API. Eleven company boards are configured by default, including Databricks, Figma, Stripe, Pinterest, and Roblox. Up to four boards are fetched concurrently, with failures isolated by source. Change `GREENHOUSE_BOARDS` in `.env` to customize coverage. Companies may change their ATS provider or have no current internship postings. The results page shows source counts.
 - `backend/app/scoring.py` computes a transparent baseline from shared skills and text overlap. This is a **match heuristic**, not an eligibility decision or a prediction of hiring success.
 - `backend/app/llm.py` requests an optional structured review for one selected role. It sends the resume text and that job description to Groq. AI results are cached by resume and job content hashes.
 - SQLite stores one local resume profile and imported jobs in `data/tracker.db`. The resume and database are ignored by Git.
