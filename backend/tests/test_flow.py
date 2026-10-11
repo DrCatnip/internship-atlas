@@ -23,6 +23,8 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     app.dependency_overrides[get_session] = session_override
     monkeypatch.setenv("GREENHOUSE_BOARDS", "example")
+    monkeypatch.setenv("LEVER_BOARDS", "")
+    monkeypatch.setenv("ASHBY_BOARDS", "")
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
@@ -71,6 +73,28 @@ def test_partial_source_failure_keeps_successful_results(client: TestClient, mon
     client.post("/resume", files={"file": ("resume.txt", b"Python and SQL developer with several software projects and experience building web applications.", "text/plain")})
     result = client.post("/jobs/refresh")
     assert result.status_code == 200
-    assert result.json()["boards"] == ["good", "broken"]
-    assert result.json()["sources"] == [{"board": "good", "count": 1, "status": "checked"}, {"board": "broken", "count": 0, "status": "unavailable"}]
-    assert client.get("/jobs").json()["coverage"] == [{"board": "good", "count": 1}, {"board": "broken", "count": 0}]
+    assert result.json()["boards"] == ["greenhouse:good", "greenhouse:broken"]
+    assert [(source["source"], source["board"], source["count"], source["status"]) for source in result.json()["sources"]] == [("Greenhouse", "good", 1, "checked"), ("Greenhouse", "broken", 0, "unavailable")]
+    assert [(source["key"], source["count"]) for source in client.get("/jobs").json()["coverage"]] == [("greenhouse:good", 1), ("greenhouse:broken", 0)]
+
+
+def test_multi_provider_refresh_preserves_provenance(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GREENHOUSE_BOARDS", "")
+    monkeypatch.setenv("LEVER_BOARDS", "example")
+    monkeypatch.setenv("ASHBY_BOARDS", "example")
+
+    async def lever_fetch(_client, _board):
+        return [{"source_key": "lever:example:42", "source": "Lever", "company": "Example", "title": "Python Intern", "description": "Python", "url": "https://example.com/lever/42", "content_hash": "lever"}]
+
+    async def ashby_fetch(_client, _board):
+        return [{"source_key": "ashby:example:42", "source": "Ashby", "company": "Example", "title": "SQL Intern", "description": "SQL", "url": "https://example.com/ashby/42", "content_hash": "ashby"}]
+
+    monkeypatch.setattr("app.main.fetch_lever_board", lever_fetch)
+    monkeypatch.setattr("app.main.fetch_ashby_board", ashby_fetch)
+    client.post("/resume", files={"file": ("resume.txt", b"Python and SQL developer with several software projects and experience building web applications.", "text/plain")})
+    assert client.post("/jobs/refresh").json()["new"] == 2
+    assert client.post("/jobs/refresh").json()["new"] == 0
+    data = client.get("/jobs").json()
+    assert {job["source"] for job in data["jobs"]} == {"Lever", "Ashby"}
+    assert len(data["jobs"]) == 2
+    assert {link["name"] for link in data["external_searches"]} >= {"LinkedIn", "Indeed", "Internshala"}

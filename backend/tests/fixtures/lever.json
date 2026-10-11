@@ -1,0 +1,5 @@
+[
+  {"id":"intern-1","text":"Data Engineering Intern","categories":{"location":"Bengaluru, India","commitment":"Intern"},"descriptionPlain":"Build Python pipelines.","lists":[{"text":"Requirements","content":"<ul><li>SQL and Python</li></ul>"}],"additionalPlain":"Apply today.","hostedUrl":"https://jobs.lever.co/example/intern-1","workplaceType":"on-site"},
+  {"id":"intern-2","text":"Research Placement","categories":{"location":"London","commitment":"Intern"},"description":"<p>Machine learning research</p>","hostedUrl":"https://jobs.lever.co/example/intern-2"},
+  {"id":"regular","text":"International Sales Manager","categories":{"location":"London","commitment":"Full-time"},"descriptionPlain":"Sales","hostedUrl":"https://jobs.lever.co/example/regular"}
+]

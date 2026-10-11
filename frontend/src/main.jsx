@@ -21,16 +21,18 @@ function App() {
   const [notice, setNotice] = useState('');
   const [filter, setFilter] = useState('all');
   const [coverage, setCoverage] = useState([]);
+  const [searchLinks, setSearchLinks] = useState([]);
 
   useEffect(() => {
     Promise.all([request('/profile'), request('/jobs')])
       .then(async ([p, j]) => {
-        setProfile(p); setJobs(j.jobs); setCoverage(j.coverage || []);
+        setProfile(p); setJobs(j.jobs); setCoverage(j.coverage || []); setSearchLinks(j.external_searches || []);
         if (p.uploaded) {
           setBusy('Finding internships');
           try {
             const result = await request('/jobs/refresh', { method: 'POST' });
-            setJobs((await request('/jobs')).jobs); setCoverage(result.sources || []);
+            const listing = await request('/jobs');
+            setJobs(listing.jobs); setSearchLinks(listing.external_searches || []); setCoverage(result.sources || []);
             setNotice(`${result.fetched} internships found · ${result.new} added${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
           } catch (e) { setError(e.message); }
           finally { setBusy(''); }
@@ -46,6 +48,7 @@ function App() {
       const listing = await request('/jobs');
       setJobs(listing.jobs);
       setCoverage(result.sources || []);
+      setSearchLinks(listing.external_searches || []);
       setNotice(`Checked ${result.boards.length} boards · ${result.new} new internships found${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
     } catch (e) { setError(e.message); }
     finally { setBusy(''); }
@@ -64,6 +67,7 @@ function App() {
       const listing = await request('/jobs');
       setJobs(listing.jobs);
       setCoverage(result.sources || []);
+      setSearchLinks(listing.external_searches || []);
       setNotice(`Resume added · ${result.new} new internships found`);
     } catch (e) { setError(e.message); }
     finally { setBusy(''); event.target.value = ''; }
@@ -85,9 +89,10 @@ function App() {
       <section className="hero"><div className="eyebrow">PERSONAL INTERNSHIP DISCOVERY</div><h1>Find the roles that<br/><em>fit your story.</em></h1><p>One resume. Fresh internships. Clear reasons for every match.</p></section>
       <section className="upload-panel" aria-label="Resume upload"><div><div className="section-kicker">01 / YOUR PROFILE</div><h2>{profile?.uploaded ? 'Your resume is ready' : 'Start with your resume'}</h2><p>{profile?.uploaded ? `${profile.filename} · ${profile.skills?.length || 0} recognized skills` : 'Upload a text based PDF or TXT resume. We’ll find and rank internships automatically.'}</p></div><label className={`upload-button ${busy ? 'disabled' : ''}`}>{profile?.uploaded ? 'Replace resume' : 'Choose resume'}<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={upload} disabled={!!busy}/><span aria-hidden="true">↗</span></label></section>
       {profile?.uploaded && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" disabled={!!busy} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
-      {coverage.length > 0 && <section className="coverage" aria-label="Company coverage"><strong>Searching {coverage.length} company boards</strong><p>Internships from selected company career pages. Counts below show imported roles; this is not a search of every job site.</p><div>{coverage.map(source => <span key={source.board}>{source.board} <b>{source.status === 'unavailable' ? 'unavailable' : source.count}</b></span>)}</div></section>}
+      {coverage.length > 0 && <section className="coverage" aria-label="Company coverage"><strong>Searching {coverage.length} company boards across {new Set(coverage.map(source => source.source)).size} feeds</strong><p>Imported internships from company career pages. A company with zero internships may have openings later.</p>{['Greenhouse', 'Lever', 'Ashby'].map(provider => <section className="provider" key={provider}><h3>{provider}</h3><div>{coverage.filter(source => source.source === provider).map(source => <span key={source.key}>{source.company} <b>{source.status === 'unavailable' ? 'unavailable' : source.count}</b></span>)}</div></section>)}</section>}
+      {searchLinks.length > 0 && <section className="external-search" aria-label="Additional internship searches"><strong>Explore major job sites and employers</strong><p>These links open searches on other sites. Their listings are not imported or included in the result count.</p><div>{searchLinks.map(link => <a key={link.name} href={link.url} target="_blank" rel="noreferrer"><small>{link.kind}</small>{link.name} ↗</a>)}</div></section>}
       {jobs.length > 0 && <div className="filters"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All roles ({jobs.length})</button><button className={filter === 'strong' ? 'active' : ''} onClick={() => setFilter('strong')}>60+ matches ({jobs.filter(job => job.score >= 60).length})</button></div>}
-      <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags">{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button onClick={() => analyze(job.id)} disabled={!!busy}>{job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
+      <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags"><span className="source-tag">{job.source}</span>{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button onClick={() => analyze(job.id)} disabled={!!busy}>{job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
       {jobs.length === 0 && !busy && <div className="empty">No internships found yet. Try “Refresh jobs” to check the configured boards.</div>}</>}
       {busy && <div className="message" role="status"><span className="spinner"/> {busy}…</div>}
       {notice && <div className="message success" role="status">{notice}</div>}

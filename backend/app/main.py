@@ -13,21 +13,28 @@ from sqlmodel import Session, select
 
 from app.db import get_session, init_db
 from app.ingest.greenhouse import fetch_board
+from app.ingest.lever import fetch_board as fetch_lever_board
+from app.ingest.ashby import fetch_board as fetch_ashby_board
 from app.llm import analyze_match
 from app.models import Job, Profile, utc_now
 from app.resume import detect_skills, digest, extract_text
 from app.scoring import score_job
-from app.sources import configured_boards
+from app.sources import SourceBoard, configured_sources
+from app.search_links import external_searches
 
 
 def load_env() -> None:
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env")
     if not os.path.exists(path):
         return
-    for line in open(path, encoding="utf-8"):
-        key, _, value = line.strip().partition("=")
-        if key and not key.startswith("#") and value and key not in os.environ:
-            os.environ[key] = value
+    with open(path, encoding="utf-8-sig") as env_file:
+        for line in env_file:
+            key, separator, value = line.strip().partition("=")
+            key, value = key.strip(), value.strip()
+            if separator and key and not key.startswith("#") and key not in os.environ:
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+                    value = value[1:-1]
+                os.environ[key] = value
 
 
 load_env()
@@ -99,7 +106,7 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     if not profile:
         raise HTTPException(400, "Upload a resume first")
-    boards = configured_boards()
+    boards = configured_sources()
     if not boards:
         raise HTTPException(400, "No company boards configured")
     results: list[dict] = []
@@ -107,18 +114,20 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     sources: list[dict] = []
     semaphore = asyncio.Semaphore(4)
     async with httpx.AsyncClient(timeout=20) as client:
-        async def collect(board: str) -> tuple[str, list[dict], str | None]:
+        fetchers = {"Greenhouse": fetch_board, "Lever": fetch_lever_board, "Ashby": fetch_ashby_board}
+
+        async def collect(board: SourceBoard) -> tuple[SourceBoard, list[dict], str | None]:
             try:
                 async with semaphore:
-                    return board, await fetch_board(client, board), None
+                    return board, await fetchers[board.provider](client, board.board), None
             except (httpx.HTTPError, ValueError) as exc:
                 return board, [], type(exc).__name__
 
         for board, records, failure in await asyncio.gather(*(collect(board) for board in boards)):
             results.extend(records)
-            sources.append({"board": board, "count": len(records), "status": "unavailable" if failure else "checked"})
+            sources.append(board.summary(len(records), "unavailable" if failure else "checked"))
             if failure:
-                failures.append(f"{board}: {failure}")
+                failures.append(f"{board.key}: {failure}")
     if failures and len(failures) == len(boards):
         raise HTTPException(502, "All job boards failed: " + ", ".join(failures))
     new_count = 0
@@ -145,15 +154,17 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(500, "Could not save fetched jobs") from exc
-    return {"fetched": len(results), "new": new_count, "boards": boards, "errors": failures, "sources": sources}
+    return {"fetched": len(results), "new": new_count, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
 
 
 @app.get("/jobs")
 def list_jobs(session: Session = Depends(get_session)) -> dict:
     jobs = session.exec(select(Job).where(Job.archived == False)).all()  # noqa: E712
     jobs.sort(key=lambda item: (item.ai_score if item.ai_score is not None else item.local_score or 0), reverse=True)
-    coverage = [{"board": board, "count": sum(job.source_key.startswith(f"greenhouse:{board}:") for job in jobs)} for board in configured_boards()]
-    return {"jobs": [job_payload(job) for job in jobs], "coverage": coverage}
+    coverage = [board.summary(sum(job.source_key.startswith(f"{board.key}:") for job in jobs)) for board in configured_sources()]
+    profile = current_profile(session)
+    links = external_searches(json.loads(profile.skills_json) if profile else [])
+    return {"jobs": [job_payload(job) for job in jobs], "coverage": coverage, "external_searches": links}
 
 
 @app.post("/jobs/{job_id}/analyze")

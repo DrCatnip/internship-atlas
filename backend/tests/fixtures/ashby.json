@@ -1,0 +1,5 @@
+{"jobs":[
+  {"title":"Research Placement","employmentType":"Intern","isListed":true,"location":"San Francisco","secondaryLocations":[{"location":"New York"}],"isRemote":true,"descriptionPlain":"Build machine learning models in Python.","jobUrl":"https://jobs.ashbyhq.com/example/intern-1"},
+  {"id":"hidden","title":"Software Intern","employmentType":"Intern","isListed":false,"descriptionPlain":"Private listing","jobUrl":"https://jobs.ashbyhq.com/example/hidden"},
+  {"id":"regular","title":"Senior Engineer","employmentType":"FullTime","isListed":true,"descriptionPlain":"Python","jobUrl":"https://jobs.ashbyhq.com/example/regular"}
+]}
