@@ -60,3 +60,13 @@ class ResearchRun(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
+
+class Evaluation(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    resume_hash: str = Field(index=True)
+    snapshot_json: str
+    labels_json: str = "{}"
+    status: str = "draft"
+    created_at: datetime = Field(default_factory=utc_now)
+    completed_at: datetime | None = None
+

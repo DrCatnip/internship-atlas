@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import './style.css';
 import './coverage.css';
 import ResearchPanel from './ResearchPanel';
+import EvaluationPanel from './EvaluationPanel';
 
 const API = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
@@ -31,6 +32,7 @@ function App() {
   const [searchLinks, setSearchLinks] = useState([]);
   const [research, setResearch] = useState(null);
   const [researchError, setResearchError] = useState('');
+  const [view, setView] = useState('discover');
 
   async function beginResearch(force = false) {
     setResearchError('');
@@ -122,11 +124,14 @@ function App() {
 
   const visible = jobs.filter((job) => filter === 'all' || (filter === 'strong' && job.score >= 60));
   return <div className="shell">
-    <header className="topbar"><div className="brand"><span className="brand-mark">✳</span> Internship Atlas</div><span className="top-note">A clearer path to your next opportunity</span></header>
+    <header className="topbar"><div className="brand"><span className="brand-mark">✳</span> Internship Atlas</div><nav className="view-tabs" aria-label="App views"><button className={view === 'discover' ? 'active' : ''} onClick={() => setView('discover')}>Discover</button><button className={view === 'evaluate' ? 'active' : ''} disabled={!profile?.uploaded} onClick={() => setView('evaluate')}>Evaluate ranking</button></nav></header>
     <main>
+      <div hidden={view !== 'discover'}>
       <section className="hero"><div className="eyebrow">PERSONAL INTERNSHIP DISCOVERY</div><h1>Find the roles that<br/><em>fit your story.</em></h1><p>One resume. Fresh internships. Clear reasons for every match.</p></section>
       <section className="upload-panel" aria-label="Resume upload"><div><div className="section-kicker">01 / YOUR PROFILE</div><h2>{profile?.uploaded ? 'Your resume is ready' : 'Start with your resume'}</h2><p>{profile?.uploaded ? `${profile.filename} · ${profile.skills?.length || 0} recognized skills` : 'Upload a text based PDF or TXT resume. We’ll find and rank internships automatically.'}</p></div><label className={`upload-button ${busy ? 'disabled' : ''}`}>{profile?.uploaded ? 'Replace resume' : 'Choose resume'}<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={upload} disabled={!!busy}/><span aria-hidden="true">↗</span></label></section>
-      {profile?.uploaded && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" disabled={!!busy} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
+      </div>
+      {profile?.uploaded && <div hidden={view !== 'evaluate'}><EvaluationPanel key={profile.resume_version} api={API} request={request}/></div>}
+      {profile?.uploaded && view === 'discover' && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" disabled={!!busy} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
       <ResearchPanel research={research} error={researchError} onRetry={() => beginResearch(true)} disabled={!!busy || jobs.length === 0}/>
       {coverage.length > 0 && <section className="coverage" aria-label="Company coverage"><strong>Searching {coverage.length} company boards across {new Set(coverage.map(source => source.source)).size} feeds</strong><p>Imported internships from company career pages. A company with zero internships may have openings later.</p>{['Greenhouse', 'Lever', 'Ashby'].map(provider => <section className="provider" key={provider}><h3>{provider}</h3><div>{coverage.filter(source => source.source === provider).map(source => <span key={source.key}>{source.company} <b>{source.status === 'unavailable' ? 'unavailable' : source.count}</b></span>)}</div></section>)}</section>}
       {searchLinks.length > 0 && <section className="external-search" aria-label="Additional internship searches"><strong>Explore major job sites and employers</strong><p>These links open searches on other sites. Their listings are not imported or included in the result count.</p><div>{searchLinks.map(link => <a key={link.name} href={link.url} target="_blank" rel="noreferrer"><small>{link.kind}</small>{link.name} ↗</a>)}</div></section>}

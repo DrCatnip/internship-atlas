@@ -3,10 +3,19 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from typing import TYPE_CHECKING
 
 from app.resume import SKILLS, detect_skills
+from app.eligibility import check_eligibility
+
+if TYPE_CHECKING:
+    from app.models import Job
 
 STOPWORDS = {"and", "the", "for", "with", "you", "our", "are", "will", "have", "this", "that", "from", "your", "their", "work", "team", "role", "job", "intern", "internship", "experience", "skills", "about", "into", "using", "able", "can", "not", "all"}
+
+
+def rank_jobs(jobs: list[Job], evidence: dict | None) -> list[Job]:
+    return sorted(jobs, key=lambda item: (check_eligibility(evidence, item.title, item.description)["status"] == "potential_mismatch" if evidence else False, -(item.ai_score if item.ai_score is not None else item.local_score or 0), item.id or 0))
 
 
 def tokens(text: str) -> Counter[str]:

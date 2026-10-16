@@ -18,7 +18,8 @@ from app.ingest.ashby import fetch_board as fetch_ashby_board
 from app.llm import analyze_match
 from app.models import Job, Profile, ResearchRun, utc_now
 from app.resume import detect_skills, digest, extract_text
-from app.scoring import score_job
+from app.scoring import rank_jobs, score_job
+from app.evaluation import router as evaluation_router
 from app.sources import SourceBoard, configured_sources
 from app.search_links import external_searches
 from app.eligibility import check_eligibility
@@ -50,7 +51,8 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Internship Atlas", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=False, allow_methods=["GET", "POST"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=False, allow_methods=["GET", "POST", "PUT"], allow_headers=["*"])
+app.include_router(evaluation_router)
 
 
 def current_profile(session: Session) -> Profile | None:
@@ -78,7 +80,7 @@ def get_profile(session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     if not profile:
         return {"uploaded": False}
-    return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json), "updated_at": profile.updated_at.isoformat().replace("+00:00", "Z")}
+    return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json), "resume_version": profile.resume_hash[:12], "updated_at": profile.updated_at.isoformat().replace("+00:00", "Z")}
 
 
 @app.post("/resume")
@@ -102,7 +104,7 @@ async def upload_resume(file: UploadFile = File(...), session: Session = Depends
         job.ai_reason = None
         session.add(job)
     session.commit()
-    return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json)}
+    return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json), "resume_version": profile.resume_hash[:12]}
 
 
 @app.post("/jobs/refresh")
@@ -167,7 +169,7 @@ def list_jobs(session: Session = Depends(get_session)) -> dict:
     coverage = [board.summary(sum(job.source_key.startswith(f"{board.key}:") for job in jobs)) for board in configured_sources()]
     profile = current_profile(session)
     evidence = profile_evidence(session, profile) if profile else None
-    jobs.sort(key=lambda item: (check_eligibility(evidence, item.title, item.description)["status"] == "potential_mismatch" if evidence else False, -(item.ai_score if item.ai_score is not None else item.local_score or 0)))
+    jobs = rank_jobs(jobs, evidence)
     links = external_searches(json.loads(profile.skills_json) if profile else [])
     return {"jobs": [job_payload(job, evidence) for job in jobs], "coverage": coverage, "external_searches": links}
 

@@ -66,6 +66,33 @@ cd backend
 Tests use saved fixtures and mocked HTTP responses, with no live APIs. They cover resume upload, duplicate-free refresh across providers, ranking, invalid PDF handling, Lever pagination, hidden Ashby postings, invalid feed responses, and partial source failures.
 Agent tests additionally cover grounded profile extraction, eligibility uncertainty, forbidden tool calls, inspection requirements, adaptive search, cache invalidation, quota fallback, and bounded loops.
 
+## Evaluate ranking quality
+
+1. Upload your resume and fetch at least 20 active roles, then open **Evaluate ranking**.
+2. Choose **Freeze 20 roles**. This saves a snapshot of the role descriptions, resume hash, app order, local-score baseline, score origins, eligibility signals, and any matching completed agent shortlist. Later refreshes and score changes do not alter it.
+3. Read the descriptions and assign unique human ranks from 1 (best fit) to 20 (least suitable). The labeling view shuffles roles and hides scores, app ranks, and computed flags. Relevance labels and notes are optional. Use **Save progress** to resume later.
+4. **Finish and compare** reveals metrics and permanently locks those labels. This prevents tuning the same labels after seeing the app order. Create another evaluation for another comparison.
+5. Download the report and JSON export. No new model calls are made by evaluation, and exports contain no raw resume text or API keys. Keep the JSON under the ignored `data/` directory because it includes your notes and resume-version hash.
+
+The sample pools the app's top five, the local baseline's top five, and a valid existing agent shortlist, then fills the remaining places from across app ranks. It is a deliberately selected sample, not a random benchmark. The app and local baseline are ranked within those same 20 roles. Agent overlap is reported only when a matching completed agent shortlist existed before freezing; it is a pooled-sample comparison with a wider candidate pool, not a full 20-role agent ranking.
+
+Metrics are pairwise ordering agreement (190 comparisons for 20 unique ranks), Spearman rank correlation, top-five overlap, and separate suitable/unsuitable/uncertain/unassessed counts for the app's top five. An unassessed or uncertain role is not silently counted as suitable.
+
+Recompute the metrics from a completed JSON export:
+
+```powershell
+cd backend
+& ..\.venv\Scripts\python.exe -m scripts.evaluation_report --input ..\data\evaluation-1.json
+```
+
+To insert the measured result in the marked section below, use the same command with `--update-readme`, then review the diff before committing. The helper refuses demo data, incomplete rankings, or a sample other than 20. Human ranks must be provided by you; no benchmark result is generated automatically.
+
+<!-- EVALUATION_RESULT_START -->
+
+**Evaluation result: pending.** The workflow is ready; 20 genuine human rankings are needed before publishing an agreement rate.
+
+<!-- EVALUATION_RESULT_END -->
+
 ## Sources and coverage
 
 | Feed | Example employers | Configuration |
