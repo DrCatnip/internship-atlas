@@ -6,9 +6,9 @@ import os
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
 
 from app.db import get_session, init_db
@@ -16,11 +16,14 @@ from app.ingest.greenhouse import fetch_board
 from app.ingest.lever import fetch_board as fetch_lever_board
 from app.ingest.ashby import fetch_board as fetch_ashby_board
 from app.llm import analyze_match
-from app.models import Job, Profile, utc_now
+from app.models import Job, Profile, ResearchRun, utc_now
 from app.resume import detect_skills, digest, extract_text
 from app.scoring import score_job
 from app.sources import SourceBoard, configured_sources
 from app.search_links import external_searches
+from app.eligibility import check_eligibility
+from app.research import active_jobs, execute_run, expire_run, profile_evidence, public_run, research_key
+from datetime import timedelta
 
 
 def load_env() -> None:
@@ -54,13 +57,14 @@ def current_profile(session: Session) -> Profile | None:
     return session.exec(select(Profile).order_by(Profile.id.desc())).first()
 
 
-def job_payload(job: Job) -> dict:
+def job_payload(job: Job, evidence: dict | None = None) -> dict:
     return {
         "id": job.id, "company": job.company, "title": job.title, "location": job.location,
         "url": job.url, "source": job.source, "score": job.ai_score if job.ai_score is not None else job.local_score,
         "score_source": "AI" if job.ai_score is not None else "Local", "reason": job.ai_reason,
         "matched_skills": json.loads(job.matched_skills_json), "missing_skills": json.loads(job.missing_skills_json),
         "last_seen": job.last_seen.isoformat().replace("+00:00", "Z"),
+        "eligibility": check_eligibility(evidence, job.title, job.description) if evidence is not None else None,
     }
 
 
@@ -160,11 +164,12 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
 @app.get("/jobs")
 def list_jobs(session: Session = Depends(get_session)) -> dict:
     jobs = session.exec(select(Job).where(Job.archived == False)).all()  # noqa: E712
-    jobs.sort(key=lambda item: (item.ai_score if item.ai_score is not None else item.local_score or 0), reverse=True)
     coverage = [board.summary(sum(job.source_key.startswith(f"{board.key}:") for job in jobs)) for board in configured_sources()]
     profile = current_profile(session)
+    evidence = profile_evidence(session, profile) if profile else None
+    jobs.sort(key=lambda item: (check_eligibility(evidence, item.title, item.description)["status"] == "potential_mismatch" if evidence else False, -(item.ai_score if item.ai_score is not None else item.local_score or 0)))
     links = external_searches(json.loads(profile.skills_json) if profile else [])
-    return {"jobs": [job_payload(job) for job in jobs], "coverage": coverage, "external_searches": links}
+    return {"jobs": [job_payload(job, evidence) for job in jobs], "coverage": coverage, "external_searches": links}
 
 
 @app.post("/jobs/{job_id}/analyze")
@@ -176,7 +181,7 @@ async def analyze_job(job_id: int, session: Session = Depends(get_session)) -> d
     if not os.getenv("GROQ_API_KEY"):
         raise HTTPException(400, "Add GROQ_API_KEY to .env to use AI analysis")
     if job.ai_score is not None and job.ai_profile_hash == profile.resume_hash and job.ai_job_hash == job.content_hash:
-        return job_payload(job)
+        return job_payload(job, profile_evidence(session, profile))
     try:
         result = await analyze_match(profile.resume_text, job.title, job.description)
     except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
@@ -188,4 +193,70 @@ async def analyze_job(job_id: int, session: Session = Depends(get_session)) -> d
     job.ai_job_hash = job.content_hash
     session.add(job)
     session.commit()
-    return job_payload(job)
+    return job_payload(job, profile_evidence(session, profile))
+
+
+@app.post("/research", status_code=202)
+async def start_research(background_tasks: BackgroundTasks, force: bool = False, session: Session = Depends(get_session)) -> dict:
+    profile = current_profile(session)
+    if not profile:
+        raise HTTPException(400, "Upload a resume first")
+    jobs = active_jobs(session)
+    if not jobs:
+        raise HTTPException(400, "Fetch internships before starting research")
+    running = session.exec(select(ResearchRun).where(ResearchRun.resume_hash == profile.resume_hash, ResearchRun.status.in_(["running", "queued"]))).all()
+    for run in running:
+        expire_run(run)
+        session.add(run)
+        if run.status != "failed":
+            session.commit()
+            return {**public_run(run), "cached": False}
+    session.commit()
+    key = research_key(profile, jobs)
+    run = session.exec(select(ResearchRun).where(ResearchRun.cache_key == key)).first()
+    if run and run.status == "completed" and not force and utc_now() - run.updated_at < timedelta(hours=6):
+        return {**public_run(run), "cached": True}
+    if not run:
+        run = ResearchRun(cache_key=key, resume_hash=profile.resume_hash)
+    else:
+        run.status, run.mode = "queued", "pending"
+        run.trace_json, run.result_json = "[]", "{}"
+        run.model_calls = run.tool_calls = 0
+        run.created_at = run.updated_at = utc_now()
+    session.add(run)
+    try:
+        session.commit()
+    except IntegrityError:
+        session.rollback()
+        run = session.exec(select(ResearchRun).where(ResearchRun.cache_key == key)).one()
+        return {**public_run(run), "cached": run.status == "completed"}
+    session.refresh(run)
+    response = {**public_run(run), "cached": False}
+    background_tasks.add_task(execute_run, run.id, session.get_bind())
+    return response
+
+
+@app.get("/research/latest")
+def latest_research(session: Session = Depends(get_session)) -> dict:
+    profile = current_profile(session)
+    if not profile:
+        return {"status": "not_started"}
+    run = session.exec(select(ResearchRun).where(ResearchRun.resume_hash == profile.resume_hash).order_by(ResearchRun.updated_at.desc())).first()
+    if not run:
+        return {"status": "not_started"}
+    expire_run(run)
+    session.add(run)
+    session.commit()
+    return {**public_run(run), "stale": run.cache_key != research_key(profile, active_jobs(session))}
+
+
+@app.get("/research/{run_id}")
+def get_research(run_id: int, session: Session = Depends(get_session)) -> dict:
+    profile = current_profile(session)
+    run = session.get(ResearchRun, run_id)
+    if not profile or not run or run.resume_hash != profile.resume_hash:
+        raise HTTPException(404, "Research for the current resume was not found")
+    expire_run(run)
+    session.add(run)
+    session.commit()
+    return {**public_run(run), "stale": run.cache_key != research_key(profile, active_jobs(session))}

@@ -24,6 +24,28 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Upload a text-based PDF or UTF-8 TXT resume. The upload starts a job refresh automatically. To use the AI review button, put your own Groq key in `.env` as `GROQ_API_KEY=...`. The ranking itself works without a key.
 
+## Research agent
+
+After jobs are fetched, choose **Start AI research**. This explicitly sends extracted resume text and selected job descriptions to Groq; opening the app or refreshing jobs does not start AI research. The resume remains the only required profile input.
+
+The agent can choose between three validated tools: `search_jobs`, `inspect_jobs`, and `finish_shortlist`. It can change search terms or page through results, inspect job evidence, and select up to five roles. Every selected ID must exist in the saved inventory and must have been inspected. Potential degree or graduation mismatches cannot be included in an agent shortlist. It cannot call arbitrary URLs, send messages, or apply to jobs.
+
+- Profile extraction keeps exact resume quotes for education, projects, and experience. Unsupported quotes are discarded; missing information stays unknown.
+- Eligibility checks flag explicit doctoral requirements and graduation windows, plus enrollment and work-authorization questions. They are conservative heuristics, not a complete determination of eligibility. Preferences and alternative degree requirements are not treated as mandatory doctoral requirements.
+- Activity logs show tool actions and progress, not the model's private reasoning. The UI shows the extracted evidence, recommendation reasons, and requirements to confirm.
+- Each run allows at most **6 model requests, 8 tool actions, 20 inspected roles, and 5 minutes**. Requests are paced conservatively for the free tier. Account-wide usage can still trigger a provider rate limit.
+- Profile evidence is cached by resume, model, and parser version. Research is cached for six hours by resume, job content, model, and rule versions. **Run again** bypasses the completed-run cache.
+- If the key is missing, the provider fails, a quota is reached, or the agent cannot submit a valid selection, the UI explicitly labels a **local fallback**. No automatic paid-model fallback is used.
+
+Resume evidence and research runs are stored in new SQLite tables; existing jobs and resumes are preserved. A run interrupted by a server restart can be retried after its ten-minute inactivity limit.
+
+An optional live smoke test uses only synthetic data and an isolated in-memory database (it consumes Groq quota):
+
+```powershell
+cd backend
+& ..\.venv\Scripts\python.exe -m scripts.smoke_research --live
+```
+
 ## How it works
 
 - `backend/app/resume.py` extracts PDF text locally and recognizes a fixed set of technical skills.
@@ -42,6 +64,7 @@ cd backend
 ```
 
 Tests use saved fixtures and mocked HTTP responses, with no live APIs. They cover resume upload, duplicate-free refresh across providers, ranking, invalid PDF handling, Lever pagination, hidden Ashby postings, invalid feed responses, and partial source failures.
+Agent tests additionally cover grounded profile extraction, eligibility uncertainty, forbidden tool calls, inspection requirements, adaptive search, cache invalidation, quota fallback, and bounded loops.
 
 ## Sources and coverage
 
@@ -59,4 +82,4 @@ For wider job-site ingestion, [Adzuna](https://developer.adzuna.com/overview) of
 
 ## Next steps
 
-Improve matching against a hand-labeled set of roles, show explicit eligibility flags, consider an authorized aggregator feed, and add an optional email-based application tracker. A public demo should use sample resume data and a persistent database.
+Evaluate the agent's shortlist against a hand-labeled set of roles and the local baseline, extend the eligibility rules, consider an authorized aggregator feed, and add an optional email-based application tracker. A public demo should use sample resume data and a persistent database.

@@ -1,33 +1,9 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlmodel import Session, SQLModel, create_engine
-
-from app.db import get_session
-from app.main import app
-from app.resume import extract_text
-
-
-@pytest.fixture
-def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    engine = create_engine(f"sqlite:///{(tmp_path / 'test.db').as_posix()}", connect_args={"check_same_thread": False})
-    SQLModel.metadata.create_all(engine)
-
-    def session_override():
-        with Session(engine) as session:
-            yield session
-
-    app.dependency_overrides[get_session] = session_override
-    monkeypatch.setenv("GREENHOUSE_BOARDS", "example")
-    monkeypatch.setenv("LEVER_BOARDS", "")
-    monkeypatch.setenv("ASHBY_BOARDS", "")
-    with TestClient(app) as test_client:
-        yield test_client
-    app.dependency_overrides.clear()
 
 
 def test_resume_fetch_rank_and_dedupe(client: TestClient, monkeypatch: pytest.MonkeyPatch):

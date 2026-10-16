@@ -1,0 +1,25 @@
+.research-panel{border:1px solid #c4d2bc;background:#f0f3eb;padding:25px;margin:0 0 28px}
+.research-heading{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.research-heading h2{font-family:'Playfair Display',Georgia,serif;font-weight:500;font-size:28px;margin:8px 0}
+.research-description,.research-progress{font-size:12px;line-height:1.7;color:#5b6d5d}
+.research-warning{background:#f5ead7;padding:12px;font-size:12px;line-height:1.6;color:#786044}
+.research-panel summary{font-size:12px;cursor:pointer;color:#385640;line-height:1.6}
+.research-panel details{margin-top:14px}
+.evidence-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-top:15px}
+.evidence-grid h3{font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:#73866c}
+.evidence-grid ul,.evidence-grid p{font-size:11px;line-height:1.7;padding-left:14px;color:#5f705f}
+.shortlist{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:20px}
+.shortlist article{background:#fafbf7;border:1px solid #d2dacb;padding:20px}
+.shortlist-top{display:flex;justify-content:space-between;gap:10px;font-size:10px;color:#718567}
+.shortlist h3{font-family:'Playfair Display',Georgia,serif;font-size:20px;font-weight:500;margin:14px 0 8px}
+.shortlist a{color:#294c38;text-decoration:none}
+.shortlist p,.shortlist li{font-size:11px;line-height:1.7;color:#627160}
+.shortlist ul{padding-left:16px}
+.shortlist blockquote{margin:5px 0 12px;border-left:2px solid #cbd5c4;padding-left:9px;color:#7c8875}
+.activity-log{border-top:1px solid #d3dccd;padding-top:16px}
+.activity-log ol{padding-left:20px;font-size:11px;color:#62765d;line-height:1.9}
+.eligibility-note{font-size:11px;color:#8a674a;margin:12px 0 0}
+.eligibility-note summary{cursor:pointer}
+.eligibility-note ul{padding-left:16px;line-height:1.7}
+.eligibility-note blockquote{margin:4px 0 10px;padding-left:8px;border-left:2px solid #dbcdbb;color:#8f816d}
+@media(max-width:650px){.research-panel{padding:20px}.research-heading{align-items:start}.research-heading h2{font-size:23px}.evidence-grid{grid-template-columns:1fr;gap:5px}}

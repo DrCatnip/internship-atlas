@@ -39,3 +39,24 @@ class Job(SQLModel, table=True):
     ai_profile_hash: str | None = None
     ai_job_hash: str | None = None
 
+
+class ResumeAnalysis(SQLModel, table=True):
+    cache_key: str = Field(primary_key=True)
+    payload_json: str
+    method: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+
+class ResearchRun(SQLModel, table=True):
+    id: int | None = Field(default=None, primary_key=True)
+    cache_key: str = Field(sa_column=Column(String, unique=True, index=True, nullable=False))
+    resume_hash: str = Field(index=True)
+    status: str = "queued"
+    mode: str = "pending"
+    trace_json: str = "[]"
+    result_json: str = "{}"
+    model_calls: int = 0
+    tool_calls: int = 0
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
