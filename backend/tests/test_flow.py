@@ -74,3 +74,43 @@ def test_multi_provider_refresh_preserves_provenance(client: TestClient, monkeyp
     assert {job["source"] for job in data["jobs"]} == {"Lever", "Ashby"}
     assert len(data["jobs"]) == 2
     assert {link["name"] for link in data["external_searches"]} >= {"LinkedIn", "Indeed", "Internshala"}
+
+
+def test_validated_review_cache_reuses_across_resume_switches(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    async def fake_fetch(_client, board):
+        return [{
+            "source_key": "greenhouse:example:42",
+            "company": "Example",
+            "title": "Python Intern",
+            "location": "Remote",
+            "description": "Build Python services.",
+            "url": "https://example.com/42",
+            "content_hash": "job-v1",
+        }]
+
+    calls = 0
+
+    async def fake_analyze(resume_text, title, description):
+        nonlocal calls
+        calls += 1
+        return {"score": 88, "reason": "Validated local evidence", "eligibility_flags": []}
+
+    monkeypatch.setattr("app.main.fetch_board", fake_fetch)
+    monkeypatch.setattr("app.main.analyze_match", fake_analyze)
+    monkeypatch.setenv("GROQ_API_KEY", "test")
+    client.post("/resume", files={"file": ("resume.txt", b"Python developer with FastAPI and SQL projects. " * 3, "text/plain")})
+    refresh = client.post("/jobs/refresh")
+    assert refresh.status_code == 200, refresh.text
+    job_id = client.get("/jobs").json()["jobs"][0]["id"]
+
+    first = client.post(f"/jobs/{job_id}/analyze")
+    second = client.post(f"/jobs/{job_id}/analyze")
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["score"] == 88
+    assert calls == 1
+
+    client.post("/resume", files={"file": ("resume.txt", b"Java developer with Spring and SQL projects. " * 3, "text/plain")})
+    third = client.post(f"/jobs/{job_id}/analyze")
+    assert third.status_code == 200
+    assert calls == 2

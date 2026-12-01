@@ -180,3 +180,27 @@ def test_readme_report_is_reproducible_and_rejects_demo(client, monkeypatch, tmp
     data["labels"][str(evaluation["roles"][0]["id"])]["rank"] = None
     with pytest.raises(ValueError):
         metrics_for_export(data)
+
+
+def test_ai_reference_origin_survives_completion_and_cannot_be_claimed_as_human(client, monkeypatch, tmp_path: Path):
+    seed(client, monkeypatch)
+    original = client.post("/evaluations").json()
+    assert original["label_origin"] == "human"
+    assert client.post("/evaluations", json={"label_origin": "invented"}).status_code == 422
+    evaluation = client.post("/evaluations", json={"label_origin": "ai"}).json()
+    assert evaluation["label_origin"] == "ai"
+    assert client.put(f"/evaluations/{evaluation['id']}/labels", json={"labels": [], "label_origin": "human"}).status_code == 422
+    result = complete(client, evaluation)
+    assert result["label_origin"] == "ai"
+    data = client.get(f"/evaluations/{evaluation['id']}/export").json()
+    data["snapshot"]["dataset_kind"] = "personal"
+    report = markdown_report(data)
+    assert "AI-generated reference ranking" in report and "not human validation" in report
+    assert "manually ranked" not in report
+    target = tmp_path / "README.md"
+    target.write_text(f"{START}\nPending\n{END}", encoding="utf-8")
+    with pytest.raises(ValueError):
+        update_readme(data, target)
+    assert "Pending" in target.read_text()
+    preserved = client.get(f"/evaluations/{original['id']}").json()
+    assert preserved["label_origin"] == "human" and preserved["labeled"] == 0

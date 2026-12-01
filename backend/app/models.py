@@ -61,6 +61,13 @@ class ResearchRun(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class ReviewCache(SQLModel, table=True):
+    cache_key: str = Field(primary_key=True)
+    payload_json: str
+    method: str
+    created_at: datetime = Field(default_factory=utc_now)
+
+
 class Evaluation(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     resume_hash: str = Field(index=True)

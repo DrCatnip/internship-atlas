@@ -24,15 +24,15 @@ def compare_rankings(reference: list[int], predicted: list[int], labels: dict | 
 
 def metrics_for_export(data: dict) -> dict:
     if data.get("status") != "completed":
-        raise ValueError("Complete the human ranking before calculating final metrics")
+        raise ValueError("Complete the reference ranking before calculating final metrics")
     snapshot = data["snapshot"]
     labels = data["labels"]
     ids = [role["id"] for role in snapshot["roles"]]
     if set(labels) != {str(job_id) for job_id in ids}:
-        raise ValueError("Every sampled role needs a human rank")
+        raise ValueError("Every sampled role needs a reference rank")
     ranks = [labels[str(job_id)].get("rank") for job_id in ids]
     if any(type(rank) is not int for rank in ranks) or sorted(ranks) != list(range(1, len(ids) + 1)):
-        raise ValueError("Human ranks must be a complete permutation without ties")
+        raise ValueError("Reference ranks must be a complete permutation without ties")
     human = sorted(ids, key=lambda job_id: labels[str(job_id)]["rank"])
     result = {"sample_size": len(ids), "app": compare_rankings(human, snapshot["app_order"], labels), "local": compare_rankings(human, snapshot["local_order"], labels), "agent": None}
     agent = snapshot.get("agent")
@@ -54,7 +54,10 @@ def markdown_report(data: dict) -> str:
     claim = f"On {n} manually ranked internships for one resume, the app achieved {app['pairwise_agreement'] * 100:.2f}% pairwise agreement across {app['comparable_pairs']} comparisons, with {overlap['shared']}/{overlap['denominator']} top-five overlap."
     if snapshot.get("dataset_kind") != "personal":
         claim = "Synthetic/demo evaluation only. This result is not evidence of real-resume recommendation quality."
+    elif snapshot.get("label_origin", "human") != "human":
+        claim = f"AI-generated reference ranking of {n} internships: {app['pairwise_agreement'] * 100:.2f}% pairwise agreement across {app['comparable_pairs']} comparisons, with {overlap['shared']}/{overlap['denominator']} top-five overlap. This measures agreement with AI judgment, not human validation."
     lines = ["## Evaluation result", "", claim, "", f"- Evaluation ID: {data['id']}; frozen at {data['created_at']}.", f"- Resume version: `{data['resume_hash'][:12]}`; {n} unique ranks, no ties.", f"- Sampling: {snapshot['sampling_method']}", "- App order includes its eligibility ordering and any cached AI scores. Local baseline uses only local text/skill scores.", f"- App Spearman correlation: {app['spearman_rho']:.4f}.", f"- Local baseline: {local['pairwise_agreement'] * 100:.2f}% pairwise agreement; Spearman {local['spearman_rho']:.4f}; top-five overlap {local['top_five_overlap']['shared']}/{local['top_five_overlap']['denominator']}."]
+    lines.append(f"- Reference labels: {snapshot.get('label_origin', 'human')}.")
     if metrics["agent"]:
         agent = metrics["agent"]
         lines.append(f"- Agent shortlist: {agent['top_five_overlap']['shared']}/{agent['top_five_overlap']['denominator']} top-five overlap; {agent['returned']} roles returned. {agent['note']}")

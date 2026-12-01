@@ -8,6 +8,23 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 
 import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from app.resume import digest
+
+REVIEW_VERSION = "review-1"
+REVIEW_SCHEMA_NAME = "internship_review"
+
+
+class ReviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    score: int = Field(ge=0, le=100)
+    reason: str = Field(min_length=1, max_length=500)
+    eligibility_flags: list[str] = Field(max_length=5)
+
+
+def review_cache_key(resume_hash: str, job_content_hash: str) -> str:
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    return digest(json.dumps([REVIEW_VERSION, model, resume_hash, job_content_hash]))
 
 _agent_gate = asyncio.Lock()
 _recent_usage: deque[tuple[float, int]] = deque()
@@ -55,23 +72,43 @@ async def analyze_match(resume_text: str, job_title: str, job_description: str) 
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is not configured")
+    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    schema = ReviewResponse.model_json_schema()
     body = {
-        "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
+        "model": model,
         "temperature": 0,
-        "response_format": {"type": "json_object"},
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": REVIEW_SCHEMA_NAME, "strict": True, "schema": schema},
+        },
         "messages": [
             {"role": "system", "content": "Compare an internship with a resume. Reply with JSON only: {\"score\": integer 0-100, \"reason\": one concise sentence, \"eligibility_flags\": array of strings}. Use only evidence in the inputs. If eligibility is unknown, say so; do not assume citizenship, location, or graduation date."},
             {"role": "user", "content": f"RESUME:\n{resume_text[:12000]}\n\nJOB TITLE: {job_title}\nJOB DESCRIPTION:\n{job_description[:12000]}"},
         ],
     }
-    async with httpx.AsyncClient(timeout=45) as client:
-        response = await client.post("https://api.groq.com/openai/v1/chat/completions", headers={"Authorization": f"Bearer {api_key}"}, json=body)
-        response.raise_for_status()
-    raw = json.loads(response.json()["choices"][0]["message"]["content"])
-    score = raw.get("score")
-    reason = raw.get("reason")
-    flags = raw.get("eligibility_flags", [])
-    if not isinstance(score, int) or not 0 <= score <= 100 or not isinstance(reason, str) or not isinstance(flags, list):
-        raise ValueError("Model response did not match the expected format")
-    return {"score": score, "reason": reason[:500], "eligibility_flags": [str(flag)[:200] for flag in flags[:5]]}
+    for attempt in range(2):
+        async with httpx.AsyncClient(timeout=45) as client:
+            response = await client.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json=body,
+            )
+            response.raise_for_status()
+        try:
+            payload = response.json()
+            raw = json.loads(payload["choices"][0]["message"]["content"])
+            validated = ReviewResponse.model_validate(raw)
+            return {
+                "score": validated.score,
+                "reason": validated.reason,
+                "eligibility_flags": [flag[:200] for flag in validated.eligibility_flags[:5]],
+            }
+        except (json.JSONDecodeError, ValidationError, KeyError, IndexError, TypeError) as exc:
+            if attempt == 1:
+                raise ValueError("Model response did not match the expected format") from exc
+            body["messages"] = body["messages"] + [{
+                "role": "user",
+                "content": "The previous reply was invalid. Return only valid JSON matching the requested review schema.",
+            }]
+    raise ValueError("Model response did not match the expected format")
 

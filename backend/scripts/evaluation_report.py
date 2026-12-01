@@ -12,8 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def update_readme(data: dict, path: Path = ROOT / "README.md") -> None:
     metrics = metrics_for_export(data)
-    if metrics["sample_size"] != 20 or data["snapshot"].get("dataset_kind") != "personal":
-        raise ValueError("README claims require a completed 20-role personal evaluation, not demo data")
+    if metrics["sample_size"] != 20 or data["snapshot"].get("dataset_kind") != "personal" or data["snapshot"].get("label_origin", "human") != "human":
+        raise ValueError("README human-evaluation claims require 20 human-ranked personal roles; AI and demo labels are excluded")
     report = markdown_report(data)
     content = path.read_text(encoding="utf-8")
     if content.count(START) != 1 or content.count(END) != 1 or content.index(START) > content.index(END):

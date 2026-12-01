@@ -22,6 +22,11 @@ SAMPLE_SIZE = 20
 SAMPLING_METHOD = "Union of app top five, local-baseline top five, and a valid existing agent shortlist, filled with evenly spaced roles across app ranks; shuffled for labeling."
 
 
+class CreateEvaluation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    label_origin: Literal["human", "ai"] = "human"
+
+
 class Label(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     job_id: int
@@ -61,12 +66,13 @@ def public_evaluation(evaluation: Evaluation, session: Session) -> dict:
     # Do not return rankings, model scores, or computed eligibility before completion.
     visible_fields = {"id", "title", "company", "location", "description", "url", "source"}
     result = {key: data[key] for key in ("id", "status", "created_at", "completed_at")}
+    result["label_origin"] = snapshot.get("label_origin", "human")
     result.update(sample_size=len(snapshot["roles"]), labeled=sum(label.get("rank") is not None for label in labels.values()), labels=labels, sampling_method=SAMPLING_METHOD, resume_version=evaluation.resume_hash[:12], resume_changed=not profile or profile.resume_hash != evaluation.resume_hash, roles=[{key: value for key, value in role.items() if revealed or key in visible_fields} for role in snapshot["roles"]], metrics=metrics_for_export(data) if revealed else None)
     return result
 
 
 @router.post("", status_code=201)
-def create_evaluation(session: Session = Depends(get_session)) -> dict:
+def create_evaluation(body: CreateEvaluation | None = None, session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     jobs = active_jobs(session)
     if len(jobs) < SAMPLE_SIZE:
@@ -99,6 +105,7 @@ def create_evaluation(session: Session = Depends(get_session)) -> dict:
     seed = uuid4().hex
     random.Random(seed).shuffle(roles)
     snapshot = {"roles": roles, "app_order": app_order, "local_order": local_order, "agent": agent, "dataset_kind": "demo" if any(job.source.casefold() in {"demo", "synthetic"} for job in jobs if job.id in chosen) else "personal", "sampling_method": SAMPLING_METHOD, "shuffle_seed": seed, "inventory_size": len(jobs), "ranking_version": "app-order-1/local-1", "eligibility_version": RULE_VERSION, "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")}
+    snapshot["label_origin"] = body.label_origin if body else "human"
     evaluation = Evaluation(resume_hash=profile.resume_hash, snapshot_json=json.dumps(snapshot))
     session.add(evaluation)
     session.commit()
@@ -132,7 +139,7 @@ def save_labels(evaluation_id: int, body: LabelsRequest, session: Session = Depe
         labels[str(label.job_id)] = label.model_dump(exclude={"job_id"})
     assigned = [label["rank"] for label in labels.values() if label.get("rank") is not None]
     if len(assigned) != len(set(assigned)):
-        raise HTTPException(422, "Each human rank must be unique; clear a rank before reassigning it")
+        raise HTTPException(422, "Each reference rank must be unique; clear a rank before reassigning it")
     evaluation.labels_json = json.dumps(labels)
     session.add(evaluation)
     session.commit()
@@ -161,7 +168,7 @@ def complete_evaluation(evaluation_id: int, session: Session = Depends(get_sessi
 def download_evaluation(evaluation_id: int, session: Session = Depends(get_session)) -> Response:
     evaluation = get_evaluation(session, evaluation_id)
     if evaluation.status != "completed":
-        raise HTTPException(409, "Complete your human ranking before exporting the model rankings")
+        raise HTTPException(409, "Complete the reference ranking before exporting the model rankings")
     return Response(json.dumps(export_data(evaluation), indent=2), media_type="application/json", headers={"Content-Disposition": f'attachment; filename="evaluation-{evaluation_id}.json"'})
 
 
@@ -169,5 +176,5 @@ def download_evaluation(evaluation_id: int, session: Session = Depends(get_sessi
 def download_report(evaluation_id: int, session: Session = Depends(get_session)) -> Response:
     evaluation = get_evaluation(session, evaluation_id)
     if evaluation.status != "completed":
-        raise HTTPException(409, "Complete all 20 human ranks before generating a report")
+        raise HTTPException(409, "Complete all 20 reference ranks before generating a report")
     return Response(markdown_report(export_data(evaluation)), media_type="text/markdown", headers={"Content-Disposition": f'attachment; filename="evaluation-{evaluation_id}.md"'})

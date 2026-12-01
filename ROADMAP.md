@@ -52,6 +52,8 @@ Example claim template, to fill only after labeling: “On 20 manually ranked in
 
 ## Milestone 2 — Make reviews reproducible and trustworthy
 
+**Implementation status:** strict Pydantic validation, provider JSON-schema formatting, one validation retry, auth/quota-specific errors, and versioned historical review cache entries are implemented. Integration tests cover reuse and resume invalidation.
+
 Deliverables:
 
 - Define a strict response schema: integer score from 0–100, bounded explanation, and typed eligibility flags. Validate with Pydantic and use provider-supported JSON-schema output.

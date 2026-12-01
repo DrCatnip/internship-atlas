@@ -13,6 +13,8 @@ See [ROADMAP.md](ROADMAP.md) for the prioritized milestones, dependencies, and c
 - [ ] Tune ranking against the human evaluation
 - [x] Add grounded profile extraction and conservative eligibility flags
 - [x] Add a bounded tool-calling research agent, shortlist, cache, and activity log
+- [x] Harden AI review responses with strict schemas, bounded retries, and versioned cache entries
+- [ ] Add isolated demo/no-AI mode
 - [ ] Evaluate the agent's shortlist quality against the local ranking baseline
 - [ ] Add optional email-based application status detection and reminders
 - [ ] Deploy a sample-data demo with persistent storage and document measured results

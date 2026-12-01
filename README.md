@@ -51,7 +51,7 @@ cd backend
 - `backend/app/resume.py` extracts PDF text locally and recognizes a fixed set of technical skills.
 - `backend/app/ingest/` uses three documented public job-board feeds. Thirty-seven company boards are configured by default. Up to four boards are fetched concurrently, with failures isolated by source. Lever pagination is followed so later postings are included. Companies may change their ATS provider or have no current internship postings. The results page groups counts by provider and labels each imported job's source.
 - `backend/app/scoring.py` computes a transparent baseline from shared skills and text overlap. This is a **match heuristic**, not an eligibility decision or a prediction of hiring success.
-- `backend/app/llm.py` requests an optional structured review for one selected role. It sends the resume text and that job description to Groq. AI results are cached by resume and job content hashes.
+- `backend/app/llm.py` requests an optional structured review for one selected role. It sends the resume text and that job description to Groq, validates integer scores, bounded explanations, and typed eligibility flags, and retries only once for a validation failure. Validated results are cached by rubric, model, resume, and job content hashes. Authentication and quota failures stop without retries.
 - SQLite stores one local resume profile and imported jobs in `data/tracker.db`. The resume and database are ignored by Git.
 
 Uploaded files are not stored; extracted resume text is stored in the local database. If you enable AI review, read Groq's data terms before sending a personal resume. Scanned PDFs need OCR and are currently rejected when text extraction yields too little text.
@@ -77,6 +77,8 @@ Agent tests additionally cover grounded profile extraction, eligibility uncertai
 The sample pools the app's top five, the local baseline's top five, and a valid existing agent shortlist, then fills the remaining places from across app ranks. It is a deliberately selected sample, not a random benchmark. The app and local baseline are ranked within those same 20 roles. Agent overlap is reported only when a matching completed agent shortlist existed before freezing; it is a pooled-sample comparison with a wider candidate pool, not a full 20-role agent ranking.
 
 Metrics are pairwise ordering agreement (190 comparisons for 20 unique ranks), Spearman rank correlation, top-five overlap, and separate suitable/unsuitable/uncertain/unassessed counts for the app's top five. An unassessed or uncertain role is not silently counted as suitable.
+
+AI-generated reference rankings are supported separately: create an evaluation with `POST /evaluations` and `{"label_origin":"ai"}` before saving AI-supplied labels. The origin is preserved in the snapshot, UI, and report. These comparisons measure agreement with AI judgment and are excluded from the README's human-evaluation claim. Existing evaluations without an origin retain their original human-labeling meaning. The app does not generate reference labels automatically.
 
 Recompute the metrics from a completed JSON export:
 

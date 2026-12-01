@@ -15,8 +15,8 @@ from app.db import get_session, init_db
 from app.ingest.greenhouse import fetch_board
 from app.ingest.lever import fetch_board as fetch_lever_board
 from app.ingest.ashby import fetch_board as fetch_ashby_board
-from app.llm import analyze_match
-from app.models import Job, Profile, ResearchRun, utc_now
+from app.llm import analyze_match, review_cache_key
+from app.models import Job, Profile, ResearchRun, ReviewCache, utc_now
 from app.resume import detect_skills, digest, extract_text
 from app.scoring import rank_jobs, score_job
 from app.evaluation import router as evaluation_router
@@ -182,12 +182,31 @@ async def analyze_job(job_id: int, session: Session = Depends(get_session)) -> d
         raise HTTPException(404, "Resume or job not found")
     if not os.getenv("GROQ_API_KEY"):
         raise HTTPException(400, "Add GROQ_API_KEY to .env to use AI analysis")
-    if job.ai_score is not None and job.ai_profile_hash == profile.resume_hash and job.ai_job_hash == job.content_hash:
-        return job_payload(job, profile_evidence(session, profile))
-    try:
-        result = await analyze_match(profile.resume_text, job.title, job.description)
-    except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
-        raise HTTPException(502, "AI analysis failed; try again later") from exc
+    cache_key = review_cache_key(profile.resume_hash, job.content_hash)
+    cached = session.get(ReviewCache, cache_key)
+    if cached:
+        result = json.loads(cached.payload_json)
+    elif job.ai_score is not None and job.ai_profile_hash == profile.resume_hash and job.ai_job_hash == job.content_hash:
+        result = {
+            "score": job.ai_score,
+            "reason": job.ai_reason or "",
+            "eligibility_flags": [],
+        }
+        session.add(ReviewCache(cache_key=cache_key, payload_json=json.dumps(result), method="legacy"))
+        session.commit()
+    else:
+        try:
+            result = await analyze_match(profile.resume_text, job.title, job.description)
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in {401, 403}:
+                raise HTTPException(status, "Groq authentication failed; check GROQ_API_KEY") from exc
+            if status == 429:
+                raise HTTPException(429, "Groq quota or rate limit reached; local ranking remains available") from exc
+            raise HTTPException(502, "AI analysis failed; try again later") from exc
+        except (httpx.HTTPError, ValueError, KeyError, IndexError) as exc:
+            raise HTTPException(502, "AI analysis failed; try again later") from exc
+        session.add(ReviewCache(cache_key=cache_key, payload_json=json.dumps(result), method="validated"))
     job.ai_score = result["score"]
     flags = result["eligibility_flags"]
     job.ai_reason = result["reason"] + (" Eligibility: " + "; ".join(flags) if flags else "")
