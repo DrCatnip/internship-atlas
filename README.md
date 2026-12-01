@@ -105,6 +105,8 @@ To insert the measured result in the marked section below, use the same command 
 
 Set a variable to an empty value to disable that feed. Resume upload remains the only required user input. Internships are identified by explicit title keywords or, when provided by Lever/Ashby, the employment type. Hidden Ashby postings are excluded. Listings are global; location and work authorization still need checking.
 
+After a board is fetched completely, roles absent from that board are archived only after `ARCHIVE_GRACE_DAYS` days since `last_seen` (default 14). Failed, incomplete, and disabled boards never trigger archiving. Reappearing roles are restored; rows and existing review data are retained.
+
 The app also provides external search links for **LinkedIn, Indeed, Internshala, Google Careers, Microsoft Careers, and Amazon Jobs**. These open the provider's own site. **Those listings are not imported, scored, or counted.** LinkedIn's talent APIs require approved access, Indeed's documented integrations are partner/employer oriented, and no supported Internshala search API has been configured. The LinkedIn and Indeed links use one recognized skill as a search term; no resume text or contact information is put in the URL.
 
 For wider job-site ingestion, [Adzuna](https://developer.adzuna.com/overview) offers a documented search API that requires an app ID and API key. It is a possible next integration; it is not connected in this version.

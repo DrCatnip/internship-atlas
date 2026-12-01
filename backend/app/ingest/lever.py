@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from app.ingest.common import build_record, is_internship, plain_text
+from app.ingest.common import FetchResult, build_record, is_internship, plain_text
 
 
 def normalize(board: str, item: dict) -> dict | None:
@@ -24,10 +24,11 @@ def normalize(board: str, item: dict) -> dict | None:
     return build_record("Lever", board, str(item.get("id") or ""), title, "\n".join(parts), location, str(item.get("hostedUrl") or ""))
 
 
-async def fetch_board(client: httpx.AsyncClient, board: str) -> list[dict]:
+async def fetch_board(client: httpx.AsyncClient, board: str) -> FetchResult:
     records: dict[str, dict] = {}
     seen_ids: set[str] = set()
     page_size = 100
+    complete = True
     for offset in range(0, 10_000, page_size):
         response = await client.get(f"https://api.lever.co/v0/postings/{board}", params={"mode": "json", "skip": offset, "limit": page_size})
         response.raise_for_status()
@@ -39,8 +40,20 @@ async def fetch_board(client: httpx.AsyncClient, board: str) -> list[dict]:
             raise ValueError("Lever pagination repeated a page")
         seen_ids.update(page_ids)
         for item in payload:
-            if isinstance(item, dict) and (record := normalize(board, item)):
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str) or not item["text"].strip():
+                complete = False
+                continue
+            categories = item.get("categories") or {}
+            if not isinstance(categories, dict):
+                complete = False
+                continue
+            if not is_internship(item["text"], str(categories.get("commitment") or "")):
+                continue
+            record = normalize(board, item)
+            if record:
                 records[record["source_key"]] = record
+            else:
+                complete = False
         if len(payload) < page_size:
-            return list(records.values())
+            return FetchResult(list(records.values()), complete=complete)
     raise ValueError("Lever board exceeded pagination limit")

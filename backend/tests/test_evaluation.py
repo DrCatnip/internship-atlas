@@ -5,6 +5,7 @@ import pytest
 from sqlmodel import select
 
 from app.db import get_session
+from app.ingest.common import FetchResult
 from app.evaluation_metrics import compare_rankings, markdown_report, metrics_for_export
 from app.main import app
 from app.models import Job, Profile, ResearchRun
@@ -16,7 +17,7 @@ RESUME = "Education\nBachelor of Technology, currently pursuing, expected gradua
 
 def seed(client, monkeypatch, count: int = 40):
     async def fetch(_client, _board):
-        return [{"source_key": f"greenhouse:example:{i}", "source": "Synthetic", "company": f"Fixture {i}", "title": f"Python Internship {i}", "description": f"Frozen description {i}. Python FastAPI SQL. " + "Docker AWS Java React. " * (i % 5), "location": "Remote", "url": f"https://example.com/{i}", "content_hash": f"hash-{i}"} for i in range(1, count + 1)]
+        return FetchResult([{"source_key": f"greenhouse:example:{i}", "source": "Synthetic", "company": f"Fixture {i}", "title": f"Python Internship {i}", "description": f"Frozen description {i}. Python FastAPI SQL. " + "Docker AWS Java React. " * (i % 5), "location": "Remote", "url": f"https://example.com/{i}", "content_hash": f"hash-{i}"} for i in range(1, count + 1)], complete=True)
 
     async def forbidden(*args, **kwargs):
         raise AssertionError("Evaluation must not call a model")

@@ -24,6 +24,7 @@ function EligibilityNote({ value }) {
 function App() {
   const [profile, setProfile] = useState(null);
   const [jobs, setJobs] = useState([]);
+  const [archivedJobs, setArchivedJobs] = useState([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -41,17 +42,17 @@ function App() {
   }
 
   useEffect(() => {
-    Promise.all([request('/profile'), request('/jobs'), request('/research/latest')])
-      .then(async ([p, j, r]) => {
+    Promise.all([request('/profile'), request('/jobs'), request('/research/latest'), request('/jobs/archived')])
+      .then(async ([p, j, r, archived]) => {
         setResearch(r);
-        setProfile(p); setJobs(j.jobs); setCoverage(j.coverage || []); setSearchLinks(j.external_searches || []);
+        setProfile(p); setJobs(j.jobs); setArchivedJobs(archived.jobs || []); setCoverage(j.coverage || []); setSearchLinks(j.external_searches || []);
         if (p.uploaded) {
           setBusy('Finding internships');
           try {
             const result = await request('/jobs/refresh', { method: 'POST' });
-            const listing = await request('/jobs');
-            setJobs(listing.jobs); setSearchLinks(listing.external_searches || []); setCoverage(result.sources || []);
-            setNotice(`${result.fetched} internships found · ${result.new} added${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
+            const [listing, archivedListing] = await Promise.all([request('/jobs'), request('/jobs/archived')]);
+            setJobs(listing.jobs); setArchivedJobs(archivedListing.jobs || []); setSearchLinks(listing.external_searches || []); setCoverage(result.sources || []);
+            setNotice(`${result.fetched} internships found · ${result.new} added · ${result.archived} archived · ${result.restored} restored${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
           } catch (e) { setError(e.message); }
           finally { setBusy(''); }
         }
@@ -84,11 +85,12 @@ function App() {
     setBusy('Finding internships'); setError(''); setNotice('');
     try {
       const result = await request('/jobs/refresh', { method: 'POST' });
-      const listing = await request('/jobs');
+      const [listing, archivedListing] = await Promise.all([request('/jobs'), request('/jobs/archived')]);
       setJobs(listing.jobs);
+      setArchivedJobs(archivedListing.jobs || []);
       setCoverage(result.sources || []);
       setSearchLinks(listing.external_searches || []);
-      setNotice(`Checked ${result.boards.length} boards · ${result.new} new internships found${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
+      setNotice(`Checked ${result.boards.length} boards · ${result.new} new internships found · ${result.archived} archived · ${result.restored} restored${result.errors.length ? ` · ${result.errors.length} boards unavailable` : ''}`);
     } catch (e) { setError(e.message); }
     finally { setBusy(''); }
   }
@@ -104,11 +106,12 @@ function App() {
       setResearch(null); setResearchError('');
       setBusy('Finding internships');
       const result = await request('/jobs/refresh', { method: 'POST' });
-      const listing = await request('/jobs');
+      const [listing, archivedListing] = await Promise.all([request('/jobs'), request('/jobs/archived')]);
       setJobs(listing.jobs);
+      setArchivedJobs(archivedListing.jobs || []);
       setCoverage(result.sources || []);
       setSearchLinks(listing.external_searches || []);
-      setNotice(`Resume added · ${result.new} new internships found`);
+      setNotice(`Resume added · ${result.new} new internships found · ${result.archived} archived · ${result.restored} restored`);
     } catch (e) { setError(e.message); }
     finally { setBusy(''); event.target.value = ''; }
   }
@@ -138,6 +141,7 @@ function App() {
       {jobs.length > 0 && <div className="filters"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All roles ({jobs.length})</button><button className={filter === 'strong' ? 'active' : ''} onClick={() => setFilter('strong')}>60+ matches ({jobs.filter(job => job.score >= 60).length})</button></div>}
       <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags"><span className="source-tag">{job.source}</span>{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div><EligibilityNote value={job.eligibility}/>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button onClick={() => analyze(job.id)} disabled={!!busy}>{job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
       {jobs.length === 0 && !busy && <div className="empty">No internships found yet. Try “Refresh jobs” to check the configured boards.</div>}</>}
+      {profile?.uploaded && view === 'discover' && <details className="archived-roles"><summary><span>Archived roles</span><span className="archived-count">{archivedJobs.length}</span></summary><p className="archived-note">No longer listed on the company's job board. Archiving does not mean an application was rejected.</p>{archivedJobs.length > 0 ? <div className="archived-list">{archivedJobs.map(job => <article className="archived-role" key={job.id}><div><div className="job-company">{job.company} <span>·</span> {job.source}</div><a href={job.url} target="_blank" rel="noreferrer">{job.title}</a></div><time dateTime={job.last_seen}>Last seen {new Date(job.last_seen).toLocaleDateString()}</time></article>)}</div> : <p className="archived-empty">No archived roles.</p>}</details>}
       {busy && <div className="message" role="status"><span className="spinner"/> {busy}…</div>}
       {notice && <div className="message success" role="status">{notice}</div>}
       {error && <div className="message error" role="alert">{error}</div>}

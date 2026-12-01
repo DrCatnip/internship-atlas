@@ -15,6 +15,7 @@ from app.db import get_session, init_db
 from app.ingest.greenhouse import fetch_board
 from app.ingest.lever import fetch_board as fetch_lever_board
 from app.ingest.ashby import fetch_board as fetch_ashby_board
+from app.ingest.common import FetchResult
 from app.llm import analyze_match, review_cache_key
 from app.models import Job, Profile, ResearchRun, ReviewCache, utc_now
 from app.resume import detect_skills, digest, extract_text
@@ -115,34 +116,52 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     boards = configured_sources()
     if not boards:
         raise HTTPException(400, "No company boards configured")
+    try:
+        archive_grace_days = int(os.getenv("ARCHIVE_GRACE_DAYS", "14"))
+        if archive_grace_days < 0:
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(500, "ARCHIVE_GRACE_DAYS must be a non-negative integer") from exc
     results: list[dict] = []
     failures: list[str] = []
     sources: list[dict] = []
+    successful_boards: set[str] = set()
     semaphore = asyncio.Semaphore(4)
     async with httpx.AsyncClient(timeout=20) as client:
         fetchers = {"Greenhouse": fetch_board, "Lever": fetch_lever_board, "Ashby": fetch_ashby_board}
 
-        async def collect(board: SourceBoard) -> tuple[SourceBoard, list[dict], str | None]:
+        async def collect(board: SourceBoard) -> tuple[SourceBoard, FetchResult | None, str | None]:
             try:
                 async with semaphore:
-                    return board, await fetchers[board.provider](client, board.board), None
+                    result = await fetchers[board.provider](client, board.board)
+                    if not isinstance(result, FetchResult):
+                        raise ValueError("Invalid source result")
+                    return board, result, None
             except (httpx.HTTPError, ValueError) as exc:
-                return board, [], type(exc).__name__
+                return board, None, type(exc).__name__
 
-        for board, records, failure in await asyncio.gather(*(collect(board) for board in boards)):
+        for board, fetch_result, failure in await asyncio.gather(*(collect(board) for board in boards)):
+            records = fetch_result.records if fetch_result else []
             results.extend(records)
-            sources.append(board.summary(len(records), "unavailable" if failure else "checked"))
+            if fetch_result and fetch_result.complete is True:
+                successful_boards.add(board.key)
+            elif fetch_result:
+                failure = "IncompleteFetch"
+            sources.append(board.summary(len(records), "unavailable" if failure and not fetch_result else "partial" if failure else "checked"))
             if failure:
                 failures.append(f"{board.key}: {failure}")
     if failures and len(failures) == len(boards):
         raise HTTPException(502, "All job boards failed: " + ", ".join(failures))
     new_count = 0
+    restored_count = 0
     for record in results:
         job = session.exec(select(Job).where(Job.source_key == record["source_key"])).first()
         if not job:
             job = Job(**record)
             new_count += 1
         else:
+            if job.archived:
+                restored_count += 1
             changed = job.content_hash != record["content_hash"]
             for key, value in record.items():
                 setattr(job, key, value)
@@ -156,11 +175,24 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
         job.missing_skills_json = json.dumps(missing)
         session.add(job)
     try:
+        session.flush()
+        returned_keys = {record["source_key"] for record in results}
+        cutoff = utc_now() - timedelta(days=archive_grace_days)
+        archived_count = 0
+        if successful_boards:
+            candidates = session.exec(select(Job).where(Job.archived == False, Job.last_seen < cutoff)).all()  # noqa: E712
+            for job in candidates:
+                if job.source_key in returned_keys:
+                    continue
+                if any(job.source_key.startswith(f"{board_key}:") for board_key in successful_boards):
+                    job.archived = True
+                    session.add(job)
+                    archived_count += 1
         session.commit()
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(500, "Could not save fetched jobs") from exc
-    return {"fetched": len(results), "new": new_count, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
+    return {"fetched": len(results), "new": new_count, "archived": archived_count, "restored": restored_count, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
 
 
 @app.get("/jobs")
@@ -172,6 +204,19 @@ def list_jobs(session: Session = Depends(get_session)) -> dict:
     jobs = rank_jobs(jobs, evidence)
     links = external_searches(json.loads(profile.skills_json) if profile else [])
     return {"jobs": [job_payload(job, evidence) for job in jobs], "coverage": coverage, "external_searches": links}
+
+
+@app.get("/jobs/archived")
+def list_archived_jobs(session: Session = Depends(get_session)) -> dict:
+    jobs = session.exec(select(Job).where(Job.archived == True).order_by(Job.last_seen.desc())).all()  # noqa: E712
+    return {"jobs": [{
+        "id": job.id,
+        "company": job.company,
+        "title": job.title,
+        "url": job.url,
+        "source": job.source,
+        "last_seen": job.last_seen.isoformat().replace("+00:00", "Z"),
+    } for job in jobs]}
 
 
 @app.post("/jobs/{job_id}/analyze")

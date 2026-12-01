@@ -5,6 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.eligibility import check_eligibility
+from app.ingest.common import FetchResult
 from app.models import Job, Profile
 from app.profile_analysis import local_profile, validate_excerpts
 from app.research import MAX_MODEL_CALLS, ResearchAgent, research_key
@@ -22,7 +23,7 @@ def tool(name: str, arguments: dict) -> dict:
 
 def populate(client, monkeypatch):
     async def fetch(_client, _board):
-        return [make_job(1, "PhD Python Intern").model_dump(exclude={"id"}), make_job(2, "Python Intern").model_dump(exclude={"id"})]
+        return FetchResult([make_job(1, "PhD Python Intern").model_dump(exclude={"id"}), make_job(2, "Python Intern").model_dump(exclude={"id"})], complete=True)
 
     monkeypatch.setattr("app.main.fetch_board", fetch)
     assert client.post("/resume", files={"file": ("resume.txt", RESUME.encode(), "text/plain")}).status_code == 200

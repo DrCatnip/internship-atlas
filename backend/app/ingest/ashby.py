@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import httpx
 
-from app.ingest.common import build_record, is_internship, plain_text
+from app.ingest.common import FetchResult, build_record, is_internship, plain_text
 from app.resume import digest
 
 
@@ -22,10 +22,23 @@ def normalize(board: str, item: dict) -> dict | None:
     return build_record("Ashby", board, str(item.get("id") or digest(url)), title, description, location, url)
 
 
-async def fetch_board(client: httpx.AsyncClient, board: str) -> list[dict]:
+async def fetch_board(client: httpx.AsyncClient, board: str) -> FetchResult:
     response = await client.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict) or not isinstance(payload.get("jobs"), list):
         raise ValueError("Invalid Ashby response")
-    return [record for item in payload["jobs"] if isinstance(item, dict) and (record := normalize(board, item))]
+    records = []
+    complete = True
+    for item in payload["jobs"]:
+        if not isinstance(item, dict) or not isinstance(item.get("title"), str) or not item["title"].strip():
+            complete = False
+            continue
+        if item.get("isListed") is False or not is_internship(item["title"], str(item.get("employmentType") or "")):
+            continue
+        record = normalize(board, item)
+        if record:
+            records.append(record)
+        else:
+            complete = False
+    return FetchResult(records, complete=complete)

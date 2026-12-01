@@ -19,11 +19,11 @@ def test_public_feed_normalization(module, filename: str, expected: int):
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))) as client:
             return await module.fetch_board(client, "example")
 
-    records = asyncio.run(fetch())
+    records = asyncio.run(fetch()).records
     assert len(records) == expected
     assert records[0]["source"] in {"Lever", "Ashby"}
     assert "Python" in records[0]["description"]
-    assert records[0]["source_key"] == asyncio.run(fetch())[0]["source_key"]
+    assert records[0]["source_key"] == asyncio.run(fetch()).records[0]["source_key"]
     if module is lever:
         assert "SQL" in records[0]["description"]
     else:
@@ -44,10 +44,34 @@ def test_lever_reads_later_pages():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await lever.fetch_board(client, "example")
 
-    records = asyncio.run(fetch())
+    records = asyncio.run(fetch()).records
     assert offsets == [0, 100]
     assert len(records) == 1
     assert records[0]["title"] == "Python Intern"
+
+
+@pytest.mark.parametrize(("module", "payload"), [
+    (greenhouse, {"jobs": [
+        {"id": "valid", "title": "Python Intern", "absolute_url": "https://example.com/valid"},
+        {"id": "invalid", "title": "Data Intern", "absolute_url": "not-a-url"},
+    ]}),
+    (lever, [
+        {"id": "valid", "text": "Python Intern", "categories": {"commitment": "Internship"}, "hostedUrl": "https://example.com/valid"},
+        {"id": "invalid", "text": "Data Intern", "categories": {"commitment": "Internship"}, "hostedUrl": "not-a-url"},
+    ]),
+    (ashby, {"jobs": [
+        {"id": "valid", "title": "Python Intern", "employmentType": "Internship", "jobUrl": "https://example.com/valid"},
+        {"id": "invalid", "title": "Data Intern", "employmentType": "Internship", "jobUrl": "not-a-url"},
+    ]}),
+])
+def test_malformed_internship_makes_source_result_incomplete(module, payload):
+    async def fetch():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))) as client:
+            return await module.fetch_board(client, "example")
+
+    result = asyncio.run(fetch())
+    assert len(result.records) == 1
+    assert result.complete is False
 
 
 @pytest.mark.parametrize("module", [lever, ashby, greenhouse])

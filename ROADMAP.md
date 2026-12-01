@@ -97,6 +97,8 @@ Dependency: compare the new behavior against Milestone 1 labels. Request optiona
 
 ## Milestone 5 — Handle stale postings safely
 
+**Implementation status:** complete. Refresh tracks complete board results, archives only absent postings older than `ARCHIVE_GRACE_DAYS` (default 14), skips failed/partial/unconfigured boards, and restores reappearing rows without deleting review data.
+
 Deliverables:
 
 - Update `last_seen` for each posting returned by a successful source refresh.

@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
 
 from app.resume import digest
+
+
+@dataclass(frozen=True)
+class FetchResult:
+    records: list[dict]
+    complete: bool
 
 
 class _Text(HTMLParser):
