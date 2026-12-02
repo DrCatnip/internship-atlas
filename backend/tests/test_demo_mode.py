@@ -15,6 +15,7 @@ from app.demo_seed import COMPANIES, DEMO_RESUME_FILENAME, seed_demo_data
 from app.ingest.common import FetchResult
 from app.models import Evaluation, Job, Profile
 from app.resume import detect_skills, digest
+from app.scoring import score_job
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -126,6 +127,10 @@ def test_demo_seed_is_idempotent_and_uses_resume_processing(tmp_path: Path):
         assert all(job.url == "#" for job in jobs)
         assert any("must be final-year students" in job.description for job in jobs)
         assert any("currently enrolled" in job.description for job in jobs)
+        for job in jobs:
+            assert (job.local_score, json.loads(job.matched_skills_json), json.loads(job.missing_skills_json)) == score_job(
+                profile.resume_text, job.title, job.description
+            )
 
 
 def test_demo_routes_are_blocked_but_browsing_and_evaluations_work(client, monkeypatch):

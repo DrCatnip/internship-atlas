@@ -8,8 +8,9 @@ from app.db import get_session
 from app.ingest.common import FetchResult
 from app.evaluation_metrics import compare_rankings, markdown_report, metrics_for_export
 from app.main import app
-from app.models import Job, Profile, ResearchRun
+from app.models import Evaluation, Job, Profile, ResearchRun
 from app.research import research_key
+from app.skills_vocab import SKILLS_VERSION
 from scripts.evaluation_report import END, START, update_readme
 
 RESUME = "Education\nBachelor of Technology, currently pursuing, expected graduation 2027\nProjects\nBuilt a Python API with FastAPI and SQL.\nExperience\nStudent developer building web applications."
@@ -65,6 +66,14 @@ def test_evaluation_is_blind_and_snapshot_is_immutable(client, monkeypatch):
     assert set(order[:5]).issubset({role["id"] for role in evaluation["roles"]})
     assert order[-1] in {role["id"] for role in evaluation["roles"]}
     assert all("app_score" not in role and "app_rank" not in role and "local_rank" not in role and "eligibility" not in role for role in evaluation["roles"])
+    generator = app.dependency_overrides[get_session]()
+    session = next(generator)
+    try:
+        snapshot = json.loads(session.get(Evaluation, evaluation["id"]).snapshot_json)
+        assert snapshot["skills_version"] == SKILLS_VERSION
+        assert snapshot["ranking_version"] == "app-order-2/local-2"
+    finally:
+        generator.close()
     first = evaluation["roles"][0]
     generator = app.dependency_overrides[get_session]()
     session = next(generator)
@@ -181,6 +190,32 @@ def test_readme_report_is_reproducible_and_rejects_demo(client, monkeypatch, tmp
     data["labels"][str(evaluation["roles"][0]["id"])]["rank"] = None
     with pytest.raises(ValueError):
         metrics_for_export(data)
+
+
+def test_legacy_evaluation_without_skills_version_still_loads_and_reports(client, monkeypatch):
+    seed(client, monkeypatch)
+    evaluation = client.post("/evaluations").json()
+    complete(client, evaluation)
+
+    generator = app.dependency_overrides[get_session]()
+    session = next(generator)
+    try:
+        saved = session.get(Evaluation, evaluation["id"])
+        snapshot = json.loads(saved.snapshot_json)
+        snapshot["ranking_version"] = "app-order-1/local-1"
+        snapshot.pop("skills_version")
+        saved.snapshot_json = json.dumps(snapshot)
+        session.add(saved)
+        session.commit()
+    finally:
+        generator.close()
+
+    loaded = client.get(f"/evaluations/{evaluation['id']}")
+    assert loaded.status_code == 200
+    report = client.get(f"/evaluations/{evaluation['id']}/report")
+    assert report.status_code == 200
+    assert "Ranking version: `app-order-1/local-1`" in report.text
+    assert "skill vocabulary: `not recorded (legacy)`" in report.text
 
 
 def test_ai_reference_origin_survives_completion_and_cannot_be_claimed_as_human(client, monkeypatch, tmp_path: Path):

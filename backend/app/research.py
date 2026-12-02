@@ -17,6 +17,7 @@ from app.eligibility import RULE_VERSION, check_eligibility
 from app.models import Job, Profile, ResearchRun, ResumeAnalysis, utc_now
 from app.profile_analysis import PROFILE_VERSION, local_profile, validate_excerpts
 from app.resume import digest
+from app.skills_vocab import SKILLS_VERSION
 
 AGENT_VERSION = "research-1"
 MAX_MODEL_CALLS = 6
@@ -54,11 +55,11 @@ def active_jobs(session: Session) -> list[Job]:
 
 def research_key(profile: Profile, jobs: list[Job]) -> str:
     inventory = sorted((job.id, job.content_hash) for job in jobs)
-    return digest(json.dumps([AGENT_VERSION, PROFILE_VERSION, RULE_VERSION, os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), bool(os.getenv("GROQ_API_KEY")), profile.resume_hash, inventory]))
+    return digest(json.dumps([AGENT_VERSION, PROFILE_VERSION, SKILLS_VERSION, RULE_VERSION, os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"), bool(os.getenv("GROQ_API_KEY")), profile.resume_hash, inventory]))
 
 
 def profile_cache_key(profile: Profile) -> str:
-    return digest(PROFILE_VERSION + profile.resume_hash + os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"))
+    return digest(PROFILE_VERSION + SKILLS_VERSION + profile.resume_hash + os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"))
 
 
 def profile_evidence(session: Session, profile: Profile) -> dict:

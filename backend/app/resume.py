@@ -7,13 +7,7 @@ import re
 from fastapi import HTTPException
 from pypdf import PdfReader
 
-SKILLS = (
-    "python", "java", "javascript", "typescript", "react", "node.js", "fastapi",
-    "django", "flask", "sql", "postgresql", "mysql", "mongodb", "aws", "azure",
-    "docker", "kubernetes", "git", "machine learning", "deep learning",
-    "pytorch", "tensorflow", "pandas", "numpy", "scikit-learn", "nlp",
-    "data analysis", "rest api", "html", "css", "c++", "go", "rust", "linux",
-)
+from app.skills_vocab import SKILLS, SKILLS_VERSION, detect_skills
 
 
 def extract_text(filename: str, content: bytes) -> str:
@@ -35,11 +29,6 @@ def extract_text(filename: str, content: bytes) -> str:
     if len(text) < 80:
         raise HTTPException(400, "Resume has too little extractable text; scanned PDFs need OCR")
     return text[:40_000]
-
-
-def detect_skills(text: str) -> list[str]:
-    lower = text.lower()
-    return [skill for skill in SKILLS if re.search(r"(?<!\w)" + re.escape(skill) + r"(?!\w)", lower)]
 
 
 def digest(text: str) -> str:

@@ -28,6 +28,8 @@ Open `http://127.0.0.1:5173`. Upload a text-based PDF or UTF-8 TXT resume. The u
 
 Set `DEMO_MODE=true` in `.env` and restart the backend to use the isolated `data/demo.db`, which is selected regardless of `DATABASE_URL`. Startup idempotently seeds a fictional resume and 40 clearly labeled demo internships; no live job boards or model APIs are called, and resume upload, refresh, AI review, and research are disabled. Job browsing, archived roles, and evaluations continue to use only the demo database. Set `NO_AI=true` instead to disable review and research while keeping normal real-data workflows. `GET /config` reports the active mode.
 
+After changing the skill vocabulary, delete `data/demo.db` before restarting in demo mode so the fictional data is seeded again with the updated skills and scores.
+
 ## Research agent
 
 After jobs are fetched, choose **Start AI research**. This explicitly sends extracted resume text and selected job descriptions to Groq; opening the app or refreshing jobs does not start AI research. The resume remains the only required profile input.
@@ -57,6 +59,12 @@ cd backend
 - `backend/app/scoring.py` computes a transparent baseline from shared skills and text overlap. This is a **match heuristic**, not an eligibility decision or a prediction of hiring success.
 - `backend/app/llm.py` requests an optional structured review for one selected role. It sends the resume text and that job description to Groq, validates integer scores, bounded explanations, and typed eligibility flags, and retries only once for a validation failure. Validated results are cached by rubric, model, resume, and job content hashes. Authentication and quota failures stop without retries.
 - SQLite stores one local resume profile and imported jobs in `data/tracker.db`. The resume and database are ignored by Git.
+
+## Skill vocabulary
+
+The canonical skill names and aliases live in `backend/app/skills_vocab.py`. Add a new canonical name there under the relevant heading, or add an alias to an existing skill; keep ambiguous short terms context-gated so ordinary prose does not create false matches, and add detector tests in `backend/tests/test_skills.py`. Bump `SKILLS_VERSION` when the vocabulary changes.
+
+To update the locally stored profile skills and every job's local score and skill matches (including archived jobs), run `python -m scripts.rescore` from `backend/`. This is offline and leaves AI scores and archive state untouched. First use `python -m scripts.rescore --dry-run` to preview the same summary without writing. The top-20 count is the number of jobs in the previous top 20 that are replaced in the recalculated top 20.
 
 Uploaded files are not stored; extracted resume text is stored in the local database. If you enable AI review, read Groq's data terms before sending a personal resume. Scanned PDFs need OCR and are currently rejected when text extraction yields too little text.
 

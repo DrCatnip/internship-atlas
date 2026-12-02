@@ -16,6 +16,7 @@ from app.evaluation_metrics import markdown_report, metrics_for_export
 from app.models import Evaluation, Job, Profile, ResearchRun, utc_now
 from app.research import active_jobs, profile_evidence, research_key
 from app.scoring import rank_jobs
+from app.skills_vocab import SKILLS_VERSION
 
 router = APIRouter(prefix="/evaluations", tags=["evaluation"])
 SAMPLE_SIZE = 20
@@ -104,7 +105,7 @@ def create_evaluation(body: CreateEvaluation | None = None, session: Session = D
             roles.append({"id": job.id, "source_key": job.source_key, "content_hash": job.content_hash, "title": job.title, "company": job.company, "location": job.location, "description": job.description, "url": job.url, "source": job.source, "app_rank": app_ranks[job.id], "local_rank": local_ranks[job.id], "global_app_rank": global_ranks[job.id], "app_score": job.ai_score if job.ai_score is not None else job.local_score, "score_source": "AI" if job.ai_score is not None else "Local", "local_score": job.local_score, "eligibility": check_eligibility(evidence, job.title, job.description)})
     seed = uuid4().hex
     random.Random(seed).shuffle(roles)
-    snapshot = {"roles": roles, "app_order": app_order, "local_order": local_order, "agent": agent, "dataset_kind": "demo" if any(job.source.casefold() in {"demo", "synthetic"} for job in jobs if job.id in chosen) else "personal", "sampling_method": SAMPLING_METHOD, "shuffle_seed": seed, "inventory_size": len(jobs), "ranking_version": "app-order-1/local-1", "eligibility_version": RULE_VERSION, "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")}
+    snapshot = {"roles": roles, "app_order": app_order, "local_order": local_order, "agent": agent, "dataset_kind": "demo" if any(job.source.casefold() in {"demo", "synthetic"} for job in jobs if job.id in chosen) else "personal", "sampling_method": SAMPLING_METHOD, "shuffle_seed": seed, "inventory_size": len(jobs), "ranking_version": "app-order-2/local-2", "skills_version": SKILLS_VERSION, "eligibility_version": RULE_VERSION, "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")}
     snapshot["label_origin"] = body.label_origin if body else "human"
     evaluation = Evaluation(resume_hash=profile.resume_hash, snapshot_json=json.dumps(snapshot))
     session.add(evaluation)
