@@ -12,7 +12,7 @@ SKILL_VOCAB: dict[str, tuple[str, ...]] = {
     "python": ("py",),
     "java": ("java programming", "java language", "java developer", "java engineer", "jvm", "jdk"),
     "javascript": ("js", "ecmascript", "es6"),
-    "typescript": ("ts",),
+    "typescript": (),
     "go": ("golang",),
     "rust": ("rust programming", "rust language", "rust developer", "rust engineer"),
     "c": ("ansi c", "c programming", "c language", "c developer", "c99", "c11", "c17"),
@@ -392,7 +392,7 @@ def _compile_aliases(aliases: tuple[str, ...]) -> re.Pattern[str]:
 
 
 _GENERAL_SKILLS = {
-    "bash", "c", "chef", "computer vision", "dart", "deep learning", "javascript",
+    "assembly", "bash", "c", "chef", "computer vision", "dart", "deep learning", "javascript",
     "echo", "excel", "express.js", "fiber", "flask", "gin", "go",
     "helm", "hive", "java", "julia", "linear", "machine learning",
     "make", "node.js", "notion", "pandas", "perl", "phoenix framework",
@@ -416,6 +416,7 @@ _AMBIGUOUS_ALIASES = {
 # in ordinary prose; distinctive aliases (for example Golang and RStudio)
 # remain independently matchable.
 _CONTEXT_SKILLS = {
+    "assembly": re.compile(r"\b(?:x86(?:-64)?|arm|aarch64)\s+assembly\b", re.I),
     "bash": re.compile(r"\b(?:bash\s+(?:script|scripting|shell)|(?:shell|write|writing|automation)\s+scripts?\s+in\s+bash)\b", re.I),
     "beam": re.compile(r"\b(?:apache\s+beam|beam\s+pipeline|beam\s+runner)\b", re.I),
     "c": re.compile(r"\b(?:(?:ansi\s+)?c(?:99|11|17)|c\s+(?:programming|language|developer|engineer|programmer|compiler)|(?:skills?|tools?|languages?)\s*:\s*[^.\n]{0,80}\bc\b(?![+#]))\b", re.I),
@@ -472,15 +473,50 @@ _AMBIGUOUS_PATTERNS = {
     if canonical in _GENERAL_SKILLS
 }
 
+_LIST_PATTERNS = {
+    canonical: _compile_aliases((canonical, *aliases))
+    for canonical, aliases in SKILL_VOCAB.items()
+}
+_LIST_SEPARATOR = re.compile(r"(?:,\s*(?:and\s+)?|/\s*|&\s*|\s*\band\s+)", re.I)
+
+
+def _ambiguous_skills_in_lists(text: str) -> set[str]:
+    candidates = []
+    for canonical, pattern in _LIST_PATTERNS.items():
+        candidates.extend(
+            (match.start(), match.end(), canonical)
+            for match in pattern.finditer(text)
+        )
+
+    candidates.sort(key=lambda item: (item[0], -(item[1] - item[0]), item[2]))
+    non_overlapping = []
+    for candidate in candidates:
+        if non_overlapping and candidate[0] < non_overlapping[-1][1]:
+            continue
+        non_overlapping.append(candidate)
+
+    detected = set()
+    group = []
+    for candidate in non_overlapping:
+        if group and not _LIST_SEPARATOR.fullmatch(text[group[-1][1]:candidate[0]]):
+            if len(group) > 1 and any(item[2] not in _GENERAL_SKILLS for item in group):
+                detected.update(item[2] for item in group if item[2] in _GENERAL_SKILLS)
+            group = []
+        group.append(candidate)
+    if len(group) > 1 and any(item[2] not in _GENERAL_SKILLS for item in group):
+        detected.update(item[2] for item in group if item[2] in _GENERAL_SKILLS)
+    return detected
+
 
 def detect_skills(text: str) -> list[str]:
     found = []
+    list_context = _ambiguous_skills_in_lists(text)
     for canonical, aliases in SKILL_VOCAB.items():
         if canonical in _GENERAL_SKILLS:
             pattern = _AMBIGUOUS_PATTERNS[canonical]
             matches = pattern.search(text) if pattern else None
             context = _CONTEXT_SKILLS[canonical].search(text)
-            if matches or context:
+            if matches or context or canonical in list_context:
                 found.append(canonical)
         elif _SKILL_PATTERNS[canonical].search(text):
             found.append(canonical)

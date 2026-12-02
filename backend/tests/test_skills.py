@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.resume import detect_skills
+from app import scoring
 from app.scoring import score_job
 
 
@@ -97,6 +98,20 @@ def test_ambiguous_plain_english_phrases_are_not_skills(text: str):
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
+        ("Python, R, Spark and Tableau", {"python", "r", "spark", "tableau"}),
+        ("Excel, SQL and VBA", {"excel", "sql"}),
+        ("Swift and Kotlin", {"swift", "kotlin"}),
+        ("Julia and Python", {"julia", "python"}),
+        ("C++/Python, Java, and Go", {"c++", "python", "java", "go"}),
+    ],
+)
+def test_ambiguous_skills_are_allowed_in_technical_lists(text: str, expected: set[str]):
+    assert expected.issubset(detect_skills(text))
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
         ("C++/Python", {"c++", "python"}),
         ("Python, Java, and Go.", {"python", "java", "go"}),
         ("(React)", {"react"}),
@@ -119,6 +134,40 @@ def test_empty_or_no_skill_text_returns_empty_list(text: str):
     assert detect_skills(text) == []
 
 
+@pytest.mark.parametrize(
+    ("text", "forbidden"),
+    [
+        ("Go beyond expectations", {"go"}),
+        ("we will go to market", {"go"}),
+        ("R&D team", {"r"}),
+        ("we excel at teamwork", {"excel"}),
+        ("spark curiosity", {"spark"}),
+        ("swift response times", {"swift"}),
+        ("C-level executives", {"c"}),
+        ("assembly line", {"assembly"}),
+        ("TS/SCI clearance", {"typescript"}),
+    ],
+)
+def test_ambiguous_and_clearance_phrases_do_not_match(text: str, forbidden: set[str]):
+    assert not forbidden.intersection(detect_skills(text))
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["assembly", "assembly line", "TS/SCI clearance"],
+)
+def test_bare_assembly_and_ts_sci_are_not_skills(text: str):
+    assert not set(detect_skills(text)).intersection({"assembly", "typescript"})
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["assembly language", "x86 assembly", "ARM assembly", "asm"],
+)
+def test_assembly_requires_or_uses_technical_context(text: str):
+    assert "assembly" in detect_skills(text)
+
+
 def test_score_job_matches_and_reports_missing_expanded_vocabulary():
     score, matched, missing = score_job(
         "I use Apache Spark and Python to process sample data.",
@@ -128,6 +177,24 @@ def test_score_job_matches_and_reports_missing_expanded_vocabulary():
     assert score > 0
     assert matched == ["python", "spark"]
     assert missing == ["tableau"]
+
+
+def test_score_job_reuses_detected_resume_skills(monkeypatch):
+    scoring._resume_skills.cache_clear()
+    detected_texts = []
+    original_detect_skills = scoring.detect_skills
+
+    def counting_detector(text: str) -> list[str]:
+        detected_texts.append(text)
+        return original_detect_skills(text)
+
+    monkeypatch.setattr(scoring, "detect_skills", counting_detector)
+    resume = "Unique cached resume with Python, Spark and SQL."
+    score_job(resume, "Data Intern", "Use Python and SQL.")
+    score_job(resume, "Backend Intern", "Use Python and Docker.")
+
+    assert detected_texts.count(resume) == 1
+    scoring._resume_skills.cache_clear()
 
 
 @pytest.mark.parametrize(

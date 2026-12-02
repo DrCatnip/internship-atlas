@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from app.resume import SKILLS, detect_skills
@@ -14,6 +15,11 @@ if TYPE_CHECKING:
 STOPWORDS = {"and", "the", "for", "with", "you", "our", "are", "will", "have", "this", "that", "from", "your", "their", "work", "team", "role", "job", "intern", "internship", "experience", "skills", "about", "into", "using", "able", "can", "not", "all"}
 
 
+@lru_cache(maxsize=256)
+def _resume_skills(resume_text: str) -> frozenset[str]:
+    return frozenset(detect_skills(resume_text))
+
+
 def rank_jobs(jobs: list[Job], evidence: dict | None) -> list[Job]:
     return sorted(jobs, key=lambda item: (check_eligibility(evidence, item.title, item.description)["status"] == "potential_mismatch" if evidence else False, -(item.ai_score if item.ai_score is not None else item.local_score or 0), item.id or 0))
 
@@ -23,7 +29,7 @@ def tokens(text: str) -> Counter[str]:
 
 
 def score_job(resume_text: str, job_title: str, job_description: str) -> tuple[int, list[str], list[str]]:
-    resume_skills = set(detect_skills(resume_text))
+    resume_skills = _resume_skills(resume_text)
     job_skills = set(detect_skills(job_title + " " + job_description))
     matched = sorted(resume_skills & job_skills)
     missing = sorted(job_skills - resume_skills)
