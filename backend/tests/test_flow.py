@@ -263,20 +263,23 @@ def test_refresh_failed_board_does_not_archive_its_jobs_and_does_not_block_succe
     assert _read_job(client, failed_id).archived is False
 
 
-def test_refresh_does_not_archive_jobs_from_unconfigured_boards(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("force_archive", [False, True])
+def test_refresh_does_not_archive_jobs_from_unconfigured_boards(client: TestClient, monkeypatch: pytest.MonkeyPatch, force_archive: bool):
     _freeze_refresh_time(monkeypatch)
     monkeypatch.setenv("GREENHOUSE_BOARDS", "good")
     _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"good": []}))
     _upload_refresh_resume(client)
     stale_id = _insert_old_job(client, "greenhouse:disabled:stale", 30)
 
-    response = client.post("/jobs/refresh")
+    response = client.post(f"/jobs/refresh?force_archive={str(force_archive).lower()}")
     assert response.status_code == 200
     assert response.json()["archived"] == 0
+    assert response.json()["forced"] is force_archive
     assert _read_job(client, stale_id).archived is False
 
 
-def test_refresh_incomplete_lever_pagination_does_not_archive_that_board(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("force_archive", [False, True])
+def test_refresh_incomplete_lever_pagination_does_not_archive_that_board(client: TestClient, monkeypatch: pytest.MonkeyPatch, force_archive: bool):
     _freeze_refresh_time(monkeypatch)
     monkeypatch.setenv("GREENHOUSE_BOARDS", "good")
     monkeypatch.setenv("LEVER_BOARDS", "partial")
@@ -298,9 +301,10 @@ def test_refresh_incomplete_lever_pagination_does_not_archive_that_board(client:
     good_id = _insert_old_job(client, "greenhouse:good:stale", 20)
     partial_id = _insert_old_job(client, "lever:partial:stale", 20)
 
-    response = client.post("/jobs/refresh")
+    response = client.post(f"/jobs/refresh?force_archive={str(force_archive).lower()}")
     assert response.status_code == 200
     assert response.json()["archived"] == 1
+    assert response.json()["forced"] is force_archive
     assert "lever:partial: IncompleteFetch" in response.json()["errors"]
     assert next(source for source in response.json()["sources"] if source["key"] == "lever:partial")["status"] == "partial"
     assert any("skip=100" in request_url for request_url in requests)
@@ -342,12 +346,59 @@ def test_refresh_small_snapshot_guard_blocks_30_percent_snapshot(client: TestCli
 
     assert response.status_code == 200
     assert response.json()["archived"] == 0
+    assert response.json()["forced"] is False
     assert response.json()["restored"] == 1
     assert response.json()["suspicious_boards"] == [{"board": "greenhouse:example", "previous": 10, "current": 3}]
     assert all(_read_job(client, job_id).archived is False for job_id in job_ids)
     assert all(_stored_time(_read_job(client, job_id).last_seen) == FROZEN_NOW for job_id in job_ids[:2])
     assert _read_job(client, returning_id).archived is False
     assert _stored_time(_read_job(client, returning_id).last_seen) == FROZEN_NOW
+
+
+def test_force_archive_skips_guard_for_complete_suspicious_snapshot(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0.5")
+    raw_roles = _greenhouse_roles("example", 3)
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": raw_roles}))
+    _upload_refresh_resume(client)
+    job_ids = _seed_old_greenhouse_roles(client, "example", 10)
+
+    response = client.post("/jobs/refresh?force_archive=true")
+
+    assert response.status_code == 200
+    assert response.json()["forced"] is True
+    assert response.json()["archived"] == 7
+    assert response.json()["suspicious_boards"] == []
+    assert all(_read_job(client, job_id).archived is False for job_id in job_ids[:3])
+    assert all(_read_job(client, job_id).archived is True for job_id in job_ids[3:])
+
+
+def test_force_archive_never_archives_jobs_from_failed_board(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("GREENHOUSE_BOARDS", "healthy,failed")
+
+    def handler(request):
+        board = request.url.path.split("/")[3]
+        if board == "failed":
+            return httpx.Response(503, json={"error": "temporarily unavailable"})
+        return _greenhouse_request(request, {"healthy": []})
+
+    _mock_refresh_http(monkeypatch, handler)
+    _upload_refresh_resume(client)
+    healthy_id = _insert_old_job(client, "greenhouse:healthy:stale", 20)
+    failed_ids = [
+        _insert_old_job(client, f"greenhouse:failed:stale-{index}", 20)
+        for index in range(4)
+    ]
+
+    response = client.post("/jobs/refresh?force_archive=true")
+
+    assert response.status_code == 200
+    assert response.json()["forced"] is True
+    assert response.json()["archived"] == 1
+    assert response.json()["errors"] == ["greenhouse:failed: HTTPStatusError"]
+    assert _read_job(client, healthy_id).archived is True
+    assert all(_read_job(client, job_id).archived is False for job_id in failed_ids)
 
 
 def test_refresh_80_percent_snapshot_archives_old_absent_roles(client: TestClient, monkeypatch: pytest.MonkeyPatch):

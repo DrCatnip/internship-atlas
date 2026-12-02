@@ -109,7 +109,7 @@ async def upload_resume(file: UploadFile = File(...), session: Session = Depends
 
 
 @app.post("/jobs/refresh")
-async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
+async def refresh_jobs(force_archive: bool = False, session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     if not profile:
         raise HTTPException(400, "Upload a resume first")
@@ -156,7 +156,7 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
         for board, fetch_result, failure in await asyncio.gather(*(collect(board) for board in boards)):
             records = fetch_result.records if fetch_result else []
             results.extend(records)
-            suspicious = bool(fetch_result and previous_counts[board.key] >= 4 and len(records) < archive_min_ratio * previous_counts[board.key])
+            suspicious = bool(not force_archive and fetch_result and previous_counts[board.key] >= 4 and len(records) < archive_min_ratio * previous_counts[board.key])
             if suspicious:
                 suspicious_boards.append({"board": board.key, "previous": previous_counts[board.key], "current": len(records)})
             if fetch_result is None:
@@ -214,7 +214,7 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(500, "Could not save fetched jobs") from exc
-    return {"fetched": len(results), "new": new_count, "archived": archived_count, "restored": restored_count, "suspicious_boards": suspicious_boards, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
+    return {"fetched": len(results), "new": new_count, "archived": archived_count, "restored": restored_count, "forced": force_archive, "suspicious_boards": suspicious_boards, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
 
 
 @app.get("/jobs")
