@@ -4,7 +4,7 @@
 
 The resume remains the only required profile input. Job discovery and initial ranking happen automatically. Location, study stage, account connections, and other preferences are optional; missing information stays unknown. AI runs are explicit, and a usable no-AI path remains available. Applying and sending messages stay under the user's control.
 
-This document is a plan, not a claim that the features below are complete. Milestones are ordered by dependency rather than calendar estimates.
+This document records current implementation status and future work. Milestones are ordered by dependency rather than calendar estimates.
 
 ## Current baseline
 
@@ -16,9 +16,10 @@ Already implemented:
 - Optional Groq reviews with JSON validation and reuse of the current job/resume result.
 - A bounded research agent with validated tools, inspected-job selection, grounded resume excerpts, caching, and an activity log.
 - Conservative doctoral/graduation flags, uncertainty disclosure, and a privacy note before starting AI research.
-- A private GitHub repository and 28 passing backend tests at the current milestone, plus a passing frontend build and synthetic live-agent test.
+- Isolated demo and no-AI modes, plus a local application tracker with status history, contacts, follow-up reminders, and grounded outreach drafts.
+- Idempotent fictional demo data, including sample applications, contacts, and a resume-grounded draft.
 
-Partly implemented: review reliability, eligibility, and privacy controls. Missing: a human evaluation result, strict review schema with one validation retry, isolated demo mode, comprehensive hard filters, and stale-role archiving. The current review cache does not preserve every historical resume/job version.
+Partly implemented: eligibility rules and privacy controls. Missing: a human evaluation result and comprehensive hard filters. The current review cache does not preserve every historical resume/job version.
 
 ## Milestone 1 — Establish an evaluation baseline
 
@@ -68,9 +69,11 @@ Dependency: keep the Milestone 1 snapshot so this change can be compared with th
 
 ## Milestone 3 — Add demo mode and explicit privacy controls
 
+**Implementation status:** complete. Demo mode selects an isolated database, seeds fictional resume/job/tracker records idempotently, makes no outbound calls, and blocks uploads, refresh, review, and research. `NO_AI` blocks only review and research while real-data workflows remain enabled.
+
 Deliverables:
 
-- A sample resume and roughly 20 fictional jobs, clearly labeled as demonstration data.
+- A sample resume and 40 fictional jobs, clearly labeled as demonstration data.
 - A separate demo database. Demo startup, refresh, and reset cannot read or overwrite the personal resume, jobs, contacts, or research history.
 - The demo works without credentials or live job-board calls. AI is disabled by default in a public demo; sample recommendations remain useful locally.
 - An explicit no-AI setting enforced by backend review and agent paths, even when a model key is configured. Local matching and browsing remain available.
@@ -113,6 +116,8 @@ Deliverables:
 
 ## Milestone 6 — Package the portfolio release
 
+**Status:** next deployment milestone; the local demo and tracker are implemented, but public deployment and the release video remain.
+
 Deliverables:
 
 - README with architecture, setup, privacy/data flow, evaluation method, and measured results.
@@ -126,9 +131,9 @@ Deliverables:
 
 | Feature | Scope | Dependency / completion criterion |
 | --- | --- | --- |
-| Application pipeline | Status timeline and table/kanban; optional email connection detects confirmations, interviews, and rejections with supporting evidence | Personal account connection is optional. Ambiguous events need review; opening a job link does not mean applied. Preserve the original preference for automatic tracking. |
-| Outreach drafting | Editable cold email, connection note under 300 characters, and cover paragraph, grounded in CV facts | Verified profile evidence, strict output validation, unsupported-claim flags, human review before sending |
-| Follow-up reminders | Create reminders at +7/+14 days from confirmed application time; prepare editable drafts | Idempotent scheduling, timezone handling, and cancellation after replies or terminal statuses; no automatic sending |
+| Application pipeline — **Done** | Job-linked and manual applications, status history, notes, contacts, and a status-grouped Tracker view | Automatic email confirmation detection is not included; any future account connection remains optional and evidence-backed. |
+| Outreach drafting — **Done** | Editable email, 300-character LinkedIn note, and cover paragraph with resume-quote grounding | Strict output validation, unsupported-claim warnings, and user review; the app never sends drafts. |
+| Follow-up reminders — **Done** | Idempotent +7/+14 reminders, due/overdue actions, custom reminders, and follow-up drafts | Local-date scheduling with optional timezone, pending-reminder cancellation for terminal statuses, and no automatic sending. |
 | Skill-gap view | Aggregate missing skills across the top 50 filtered matches | Explain the denominator; separate required/preferred skills and reduce duplicate-posting bias |
 | Resume versions | Save variants such as ML/backend and compare role scores | Version-aware caches and comparable scoring; private storage and deletion controls |
 | Additional sources | Evaluate Workable and one authorized aggregator such as Adzuna | Verify documented access, credentials, quotas, and data-use requirements first; retain source attribution and deduplication |
@@ -148,12 +153,11 @@ Lever and Ashby are already connected; adding them again is not a future milesto
 
 ## Recommended sequence
 
-1. Build the evaluation workflow and collect the 20 human rankings.
-2. Harden reviews and caching; add isolated demo/no-AI modes.
-3. Add eligibility filters and stale-role handling; rerun the evaluation.
-4. Publish the sample-data portfolio release.
-5. Add application tracking, outreach, and follow-ups as one connected workflow.
-6. Add resume variants, skill-gap analysis, and measured two-stage ranking.
-7. Add delivery automation and analytics; consider multi-user mode last.
+1. **Next — deployment:** package and publish the sample-data demo, record the release video, and verify that no personal data or unrestricted model key is exposed.
+2. **Next expansion — daily digest:** add scheduled new-match and due-reminder delivery only after choosing persistent scheduler/database hosting and explicit opt-in.
+3. Collect the 20 human rankings independently; keep the evaluation result pending until genuine labels exist.
+4. Add comprehensive eligibility filters and compare them against the evaluation baseline.
+5. Consider resume variants, skill-gap analysis, measured two-stage ranking, and analytics.
+6. Consider multi-user mode last, after authentication, authorization, deletion, and cost controls.
 
-The next step is to rank the 20 roles in the implemented evaluation workflow. Human labels are needed before publishing an agreement rate. Milestone 2 is the next implementation task after the baseline is recorded.
+Application tracking, outreach drafting, and follow-up reminders are complete. Deployment and the daily digest are the next product initiatives. Human labels are still needed before publishing an evaluation agreement rate.

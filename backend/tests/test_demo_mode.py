@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 from sqlalchemy.engine import Engine
@@ -12,10 +13,21 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from app.db import get_session
 from app.demo_seed import COMPANIES, DEMO_RESUME_FILENAME, seed_demo_data
+from app import clock
 from app.ingest.common import FetchResult
-from app.models import Evaluation, Job, Profile
+from app.models import (
+    Application,
+    ApplicationEvent,
+    Contact,
+    Evaluation,
+    FollowUp,
+    Job,
+    OutreachDraft,
+    Profile,
+)
 from app.resume import detect_skills, digest
 from app.scoring import score_job
+from app.profile_analysis import validate_excerpts
 
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -133,11 +145,88 @@ def test_demo_seed_is_idempotent_and_uses_resume_processing(tmp_path: Path):
             )
 
 
+def test_demo_tracker_seed_is_idempotent_and_uses_fake_grounded_data(
+    tmp_path: Path,
+    monkeypatch,
+):
+    today = date(2026, 12, 3)
+    monkeypatch.setattr(clock, "today", lambda: today)
+    engine = create_engine(f"sqlite:///{(tmp_path / 'demo-tracker.db').as_posix()}")
+    SQLModel.metadata.create_all(engine)
+
+    seed_demo_data(engine)
+    with Session(engine) as session:
+        first_counts = {
+            "applications": len(session.exec(select(Application)).all()),
+            "events": len(session.exec(select(ApplicationEvent)).all()),
+            "contacts": len(session.exec(select(Contact)).all()),
+            "followups": len(session.exec(select(FollowUp)).all()),
+            "drafts": len(session.exec(select(OutreachDraft)).all()),
+        }
+    seed_demo_data(engine)
+
+    with Session(engine) as session:
+        applications = session.exec(select(Application)).all()
+        events = session.exec(select(ApplicationEvent)).all()
+        contacts = session.exec(select(Contact)).all()
+        followups = session.exec(select(FollowUp)).all()
+        drafts = session.exec(select(OutreachDraft)).all()
+        profile = session.exec(
+            select(Profile).where(Profile.filename == DEMO_RESUME_FILENAME)
+        ).one()
+        second_counts = {
+            "applications": len(applications),
+            "events": len(events),
+            "contacts": len(contacts),
+            "followups": len(followups),
+            "drafts": len(drafts),
+        }
+
+        assert first_counts == second_counts == {
+            "applications": 6,
+            "events": 13,
+            "contacts": 2,
+            "followups": 8,
+            "drafts": 1,
+        }
+        assert {application.status for application in applications} >= {
+            "saved",
+            "shortlisted",
+            "applied",
+            "followed_up",
+            "interview",
+        }
+        assert all(application.company in {name for name, _ in COMPANIES} for application in applications)
+        assert {application.applied_on for application in applications if application.applied_on} == {
+            date(2026, 11, 13),
+            date(2026, 11, 23),
+            date(2026, 11, 26),
+            date(2026, 12, 1),
+        }
+        assert all(contact.name.startswith(("Demo ", "Sample ")) for contact in contacts)
+        assert all(contact.email.endswith("@example.com") for contact in contacts)
+        pending = [follow_up for follow_up in followups if follow_up.status == "pending"]
+        assert any(follow_up.due_on == today for follow_up in pending)
+        assert any(follow_up.due_on < today for follow_up in pending)
+        assert any(follow_up.due_on > today for follow_up in pending)
+        assert sum(follow_up.status == "cancelled" for follow_up in followups) == 2
+        assert len({event.id for event in events}) == 13
+        assert drafts[0].grounded is True
+        evidence = json.loads(drafts[0].payload_json)["evidence"]
+        assert validate_excerpts(
+            {"projects": [evidence[0]["resume_quote"]]},
+            profile.resume_text,
+        )["projects"] == [evidence[0]["resume_quote"]]
+
+
 def test_demo_routes_are_blocked_but_browsing_and_evaluations_work(client, monkeypatch):
     from app import main
+    from app import dependencies
 
     monkeypatch.setattr(main, "DEMO_MODE", True)
     monkeypatch.setattr(main, "NO_AI", False)
+    monkeypatch.setattr(dependencies, "DEMO_MODE", True)
+    monkeypatch.setattr(dependencies, "NO_AI", False)
     monkeypatch.setattr(main.httpx, "AsyncClient", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("Unexpected outbound HTTP request")))
     seed_demo_data(_client_engine(client))
 
@@ -173,14 +262,18 @@ def test_demo_routes_are_blocked_but_browsing_and_evaluations_work(client, monke
 
 def test_no_ai_blocks_only_review_and_research(client, monkeypatch):
     from app import main
+    from app import dependencies
     import httpx
 
     monkeypatch.setattr(main, "DEMO_MODE", False)
     monkeypatch.setattr(main, "NO_AI", False)
+    monkeypatch.setattr(dependencies, "DEMO_MODE", False)
+    monkeypatch.setattr(dependencies, "NO_AI", False)
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
 
     assert client.get("/config").json() == {"demo": False, "ai_enabled": True}
     monkeypatch.setattr(main, "NO_AI", True)
+    monkeypatch.setattr(dependencies, "NO_AI", True)
     assert client.get("/config").json() == {"demo": False, "ai_enabled": False}
     for path in ("/jobs/1/analyze", "/research"):
         response = client.post(path)

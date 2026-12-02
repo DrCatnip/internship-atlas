@@ -13,6 +13,7 @@ from sqlmodel import Session, select
 
 from app.config import DEMO_MODE, NO_AI, load_env
 
+from app.dependencies import require_ai_enabled
 from app.db import engine, get_session, init_db
 from app.ingest.greenhouse import fetch_board
 from app.ingest.lever import fetch_board as fetch_lever_board
@@ -27,6 +28,7 @@ from app.sources import SourceBoard, configured_sources
 from app.search_links import external_searches
 from app.eligibility import check_eligibility
 from app.research import active_jobs, execute_run, expire_run, profile_evidence, public_run, research_key
+from app.tracker import router as tracker_router
 from datetime import timedelta
 
 
@@ -41,20 +43,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Internship Atlas", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=False, allow_methods=["GET", "POST", "PUT"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["*"])
 app.include_router(evaluation_router)
+app.include_router(tracker_router)
 
 
 def require_not_demo() -> None:
     if DEMO_MODE:
         raise HTTPException(403, "Disabled in demo mode")
-
-
-def require_ai_enabled() -> None:
-    if DEMO_MODE:
-        raise HTTPException(403, "Disabled in demo mode")
-    if NO_AI:
-        raise HTTPException(403, "AI is disabled by NO_AI")
 
 
 def current_profile(session: Session) -> Profile | None:

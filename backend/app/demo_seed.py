@@ -3,10 +3,20 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from sqlmodel import Session, select
 from sqlalchemy.engine import Engine
+from sqlmodel import Session, select
 
-from app.models import Job, Profile, utc_now
+from app import clock
+from app.models import (
+    Application,
+    ApplicationEvent,
+    Contact,
+    FollowUp,
+    Job,
+    OutreachDraft,
+    Profile,
+    utc_now,
+)
 from app.resume import detect_skills, digest, extract_text
 from app.scoring import score_job
 
@@ -51,6 +61,32 @@ ARCHIVED_ROLE_KEYS = {
     "fabrikam-sandbox:database-reliability-intern",
 }
 
+SAMPLE_APPLICATIONS = (
+    ("Example Labs", "Backend API Engineering Intern", "applied", 7),
+    ("Northwind Demo", "Data Insights Intern", "applied", 10),
+    ("Contoso Demo Works", "Frontend Product Intern", "followed_up", 2),
+    ("Fabrikam Sandbox", "Machine Learning Evaluation Intern", "interview", 20),
+    ("Example Labs", "Cloud Platform Intern", "shortlisted", None),
+    ("Northwind Demo", "Developer Tools Intern", "saved", None),
+)
+
+SAMPLE_CONTACTS = (
+    (
+        "Example Labs",
+        "Backend API Engineering Intern",
+        "Demo Recruiter",
+        "Fictional recruiting contact",
+        "demo.recruiter@example.com",
+    ),
+    (
+        "Northwind Demo",
+        "Data Insights Intern",
+        "Sample Coordinator",
+        "Fictional program coordinator",
+        "sample.coordinator@example.com",
+    ),
+)
+
 
 def _slug(value: str) -> str:
     return "-".join(value.lower().replace("&", "and").split())
@@ -65,6 +101,140 @@ def _description(company: str, product: str, team: str, task: str, skills: str, 
         "No production customer data or real hiring process is involved."
     )
     return f"{description} {hint}".strip()
+
+
+def _seed_tracker_data(session: Session) -> None:
+    current_day = clock.today()
+    applications: dict[tuple[str, str], Application] = {}
+    jobs_by_key = {
+        job.source_key: job
+        for job in session.exec(select(Job)).all()
+    }
+
+    for company, title, status, days_since_applied in SAMPLE_APPLICATIONS:
+        job_key = f"demo:sample:{_slug(company)}:{_slug(title)}"
+        job = jobs_by_key.get(job_key)
+        if not job:
+            raise RuntimeError(f"Demo application seed job is missing: {job_key}")
+        application_key = (company, title)
+        application = session.exec(
+            select(Application).where(Application.job_id == job.id)
+        ).first()
+        if application is None:
+            applied_on = (
+                current_day - timedelta(days=days_since_applied)
+                if days_since_applied is not None
+                else None
+            )
+            application = Application(
+                job_id=job.id,
+                company=job.company,
+                title=job.title,
+                location=job.location,
+                url=job.url,
+                status=status,
+                applied_on=applied_on,
+            )
+            session.add(application)
+            session.flush()
+
+            session.add(
+                ApplicationEvent(
+                    application_id=application.id,
+                    from_status=None,
+                    to_status="saved",
+                )
+            )
+            if status != "saved":
+                session.add(
+                    ApplicationEvent(
+                        application_id=application.id,
+                        from_status="saved",
+                        to_status="shortlisted" if status == "shortlisted" else (
+                            "drafted" if status == "drafted" else "applied"
+                        ),
+                    )
+                )
+                previous_status = (
+                    "applied"
+                    if status in {"followed_up", "interview", "offer", "rejected", "withdrawn"}
+                    else None
+                )
+                if previous_status:
+                    session.add(
+                        ApplicationEvent(
+                            application_id=application.id,
+                            from_status=previous_status,
+                            to_status=status,
+                        )
+                    )
+
+            if applied_on is not None:
+                cancelled = status in {"interview", "offer", "rejected", "withdrawn"}
+                for kind, offset in (("first", 7), ("second", 14)):
+                    session.add(
+                        FollowUp(
+                            application_id=application.id,
+                            due_on=applied_on + timedelta(days=offset),
+                            kind=kind,
+                            status="cancelled" if cancelled else "pending",
+                            auto_generated=True,
+                            rule_offset_days=offset,
+                        )
+                    )
+        applications[application_key] = application
+
+    for company, title, name, role, email in SAMPLE_CONTACTS:
+        application = applications[(company, title)]
+        if not session.exec(
+            select(Contact).where(
+                Contact.application_id == application.id,
+                Contact.email == email,
+            )
+        ).first():
+            session.add(
+                Contact(
+                    application_id=application.id,
+                    name=name,
+                    role=role,
+                    email=email,
+                )
+            )
+
+    draft_application = applications[("Example Labs", "Backend API Engineering Intern")]
+    if not session.exec(
+        select(OutreachDraft).where(
+            OutreachDraft.application_id == draft_application.id
+        )
+    ).first():
+        quote = "Built a Python and FastAPI service"
+        payload = {
+            "email_subject": "A note about the sample backend internship",
+            "email_body": (
+                "Hello Demo Recruiter, I am interested in the fictional backend "
+                "internship. My resume describes building a Python and FastAPI service."
+            ),
+            "linkedin_note": "Hello, I am interested in the fictional backend internship.",
+            "cover_paragraph": (
+                "I have experience building a Python and FastAPI service and would "
+                "welcome the chance to discuss the sample role."
+            ),
+            "evidence": [
+                {
+                    "claim": "Built a Python and FastAPI service",
+                    "resume_quote": quote,
+                }
+            ],
+            "failing_claims": [],
+        }
+        session.add(
+            OutreachDraft(
+                application_id=draft_application.id,
+                tone="friendly",
+                payload_json=json.dumps(payload),
+                grounded=True,
+            )
+        )
 
 
 def seed_demo_data(engine: Engine) -> None:
@@ -116,4 +286,6 @@ def seed_demo_data(engine: Engine) -> None:
                     matched_skills_json=json.dumps(matched),
                     missing_skills_json=json.dumps(missing),
                 ))
+        session.commit()
+        _seed_tracker_data(session)
         session.commit()

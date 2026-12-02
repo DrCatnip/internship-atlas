@@ -26,9 +26,17 @@ Open `http://127.0.0.1:5173`. Upload a text-based PDF or UTF-8 TXT resume. The u
 
 ## Demo mode
 
-Set `DEMO_MODE=true` in `.env` and restart the backend to use the isolated `data/demo.db`, which is selected regardless of `DATABASE_URL`. Startup idempotently seeds a fictional resume and 40 clearly labeled demo internships; no live job boards or model APIs are called, and resume upload, refresh, AI review, and research are disabled. Job browsing, archived roles, and evaluations continue to use only the demo database. Set `NO_AI=true` instead to disable review and research while keeping normal real-data workflows. `GET /config` reports the active mode.
+Set `DEMO_MODE=true` in `.env` and restart the backend to use the isolated `data/demo.db`, which is selected regardless of `DATABASE_URL`. Startup idempotently seeds a fictional resume, 40 clearly labeled demo internships, and six sample applications with fictional contacts and a grounded sample draft; no live job boards or model APIs are called, and resume upload, refresh, AI review, and research are disabled. Job browsing, archived roles, evaluations, and the tracker continue to use only the demo database. Set `NO_AI=true` instead to disable review and research while keeping normal real-data workflows. `GET /config` reports the active mode.
 
 After changing the skill vocabulary, delete `data/demo.db` before restarting in demo mode so the fictional data is seeded again with the updated skills and scores.
+
+## Tracker
+
+The Tracker view lets you save a discovered role or add one manually, keep notes and contacts, and move an application through **saved**, **shortlisted**, **drafted**, **applied**, **followed up**, **interview**, **offer**, **rejected**, or **withdrawn**. Status changes are recorded in the application's history.
+
+The first move to **applied** creates pending follow-ups for seven and fourteen days after `applied_on`. Changing the applied date recomputes pending automatic follow-ups. Pending follow-ups are cancelled when an application moves to **interview**, **offer**, **rejected**, or **withdrawn**; cancelled reminders are not silently revived. The optional `APP_TIMEZONE` setting accepts an IANA timezone such as `America/Los_Angeles` for date-based reminders. If unset, the backend uses the machine's local date.
+
+Outreach drafts can include an email, a LinkedIn note (maximum **300 characters**), and a cover paragraph. Resume quotes are checked against whitespace-normalized resume text; unsupported quotes are retained and clearly flagged with the claims that failed verification. Review every draft before using it. **Drafts only. Nothing is ever sent automatically; copy and send them yourself.**
 
 ## Research agent
 
@@ -125,4 +133,4 @@ For wider job-site ingestion, [Adzuna](https://developer.adzuna.com/overview) of
 
 ## Next steps
 
-Evaluate the agent's shortlist against a hand-labeled set of roles and the local baseline, extend the eligibility rules, consider an authorized aggregator feed, and add an optional email-based application tracker. A public demo should use sample resume data and a persistent database.
+The local application tracker, grounded outreach drafts, and follow-up reminders are implemented. Next, package and deploy the public sample-data demo and record its walkthrough; a daily digest should wait until persistent scheduler/database hosting and explicit opt-in are in place. Human evaluation labels and broader eligibility checks remain separate follow-up work.

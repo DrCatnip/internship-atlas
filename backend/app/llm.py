@@ -6,13 +6,16 @@ import os
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from typing import TypeVar
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 from app.resume import digest
 
 REVIEW_VERSION = "review-1"
 REVIEW_SCHEMA_NAME = "internship_review"
+ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
 
 
 class ReviewResponse(BaseModel):
@@ -68,23 +71,29 @@ async def agent_completion(messages: list[dict], tools: list[dict] | None = None
     return {key: message[key] for key in ("role", "content", "tool_calls") if key in message}
 
 
-async def analyze_match(resume_text: str, job_title: str, job_description: str) -> dict:
-    api_key = os.getenv("GROQ_API_KEY")
+async def structured_completion(
+    messages: list[dict],
+    response_model: type[ResponseModel],
+    schema_name: str,
+    retry_instruction: str,
+) -> ResponseModel:
+    """Request strict JSON and retry once only when its decoded shape is invalid."""
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is not configured")
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-    schema = ReviewResponse.model_json_schema()
+    request_messages = list(messages)
     body = {
-        "model": model,
+        "model": os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
         "temperature": 0,
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": REVIEW_SCHEMA_NAME, "strict": True, "schema": schema},
+            "json_schema": {
+                "name": schema_name,
+                "strict": True,
+                "schema": response_model.model_json_schema(),
+            },
         },
-        "messages": [
-            {"role": "system", "content": "Compare an internship with a resume. Reply with JSON only: {\"score\": integer 0-100, \"reason\": one concise sentence, \"eligibility_flags\": array of strings}. Use only evidence in the inputs. If eligibility is unknown, say so; do not assume citizenship, location, or graduation date."},
-            {"role": "user", "content": f"RESUME:\n{resume_text[:12000]}\n\nJOB TITLE: {job_title}\nJOB DESCRIPTION:\n{job_description[:12000]}"},
-        ],
+        "messages": request_messages,
     }
     for attempt in range(2):
         async with httpx.AsyncClient(timeout=45) as client:
@@ -97,18 +106,27 @@ async def analyze_match(resume_text: str, job_title: str, job_description: str) 
         try:
             payload = response.json()
             raw = json.loads(payload["choices"][0]["message"]["content"])
-            validated = ReviewResponse.model_validate(raw)
-            return {
-                "score": validated.score,
-                "reason": validated.reason,
-                "eligibility_flags": [flag[:200] for flag in validated.eligibility_flags[:5]],
-            }
+            return response_model.model_validate(raw)
         except (json.JSONDecodeError, ValidationError, KeyError, IndexError, TypeError) as exc:
             if attempt == 1:
                 raise ValueError("Model response did not match the expected format") from exc
-            body["messages"] = body["messages"] + [{
-                "role": "user",
-                "content": "The previous reply was invalid. Return only valid JSON matching the requested review schema.",
-            }]
+            request_messages.append({"role": "user", "content": retry_instruction})
     raise ValueError("Model response did not match the expected format")
+
+
+async def analyze_match(resume_text: str, job_title: str, job_description: str) -> dict:
+    validated = await structured_completion(
+        [
+            {"role": "system", "content": "Compare an internship with a resume. Reply with JSON only: {\"score\": integer 0-100, \"reason\": one concise sentence, \"eligibility_flags\": array of strings}. Use only evidence in the inputs. If eligibility is unknown, say so; do not assume citizenship, location, or graduation date."},
+            {"role": "user", "content": f"RESUME:\n{resume_text[:12000]}\n\nJOB TITLE: {job_title}\nJOB DESCRIPTION:\n{job_description[:12000]}"},
+        ],
+        ReviewResponse,
+        REVIEW_SCHEMA_NAME,
+        "The previous reply was invalid. Return only valid JSON matching the requested review schema.",
+    )
+    return {
+        "score": validated.score,
+        "reason": validated.reason,
+        "eligibility_flags": [flag[:200] for flag in validated.eligibility_flags[:5]],
+    }
 
