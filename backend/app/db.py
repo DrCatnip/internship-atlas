@@ -5,11 +5,17 @@ from pathlib import Path
 
 from sqlmodel import Session, SQLModel, create_engine
 
-ROOT = Path(__file__).resolve().parents[2]
+from app.config import DEMO_MODE, ROOT
+
 DEFAULT_DB = ROOT / "data" / "tracker.db"
-database_url = os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB.as_posix()}")
+DEMO_DB = ROOT / "data" / "demo.db"
+database_url = (
+    f"sqlite:///{DEMO_DB.as_posix()}"
+    if DEMO_MODE
+    else os.getenv("DATABASE_URL", f"sqlite:///{DEFAULT_DB.as_posix()}")
+)
 if database_url.startswith("sqlite:///") and database_url != "sqlite:///:memory:":
-    Path(database_url.removeprefix("sqlite:///" )).parent.mkdir(parents=True, exist_ok=True)
+    Path(database_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
 engine = create_engine(database_url, connect_args={"check_same_thread": False} if database_url.startswith("sqlite") else {})
 
 

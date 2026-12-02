@@ -99,6 +99,8 @@ Dependency: compare the new behavior against Milestone 1 labels. Request optiona
 
 **Implementation status:** complete. Refresh tracks complete board results, archives only absent postings older than `ARCHIVE_GRACE_DAYS` (default 14), skips failed/partial/unconfigured boards, and restores reappearing rows without deleting review data.
 
+- `POST /jobs/refresh?force_archive=true` bypasses only the small-snapshot guard; failed, partial, and unconfigured boards remain ineligible for archiving.
+
 Deliverables:
 
 - Update `last_seen` for each posting returned by a successful source refresh.

@@ -11,7 +11,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlmodel import Session, select
 
-from app.db import get_session, init_db
+from app.config import DEMO_MODE, NO_AI, load_env
+
+from app.db import engine, get_session, init_db
 from app.ingest.greenhouse import fetch_board
 from app.ingest.lever import fetch_board as fetch_lever_board
 from app.ingest.ashby import fetch_board as fetch_ashby_board
@@ -28,32 +30,31 @@ from app.research import active_jobs, execute_run, expire_run, profile_evidence,
 from datetime import timedelta
 
 
-def load_env() -> None:
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), ".env")
-    if not os.path.exists(path):
-        return
-    with open(path, encoding="utf-8-sig") as env_file:
-        for line in env_file:
-            key, separator, value = line.strip().partition("=")
-            key, value = key.strip(), value.strip()
-            if separator and key and not key.startswith("#") and key not in os.environ:
-                if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-                    value = value[1:-1]
-                os.environ[key] = value
-
-
-load_env()
-
-
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    if DEMO_MODE:
+        from app.demo_seed import seed_demo_data
+
+        seed_demo_data(engine)
     yield
 
 
 app = FastAPI(title="Internship Atlas", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"], allow_credentials=False, allow_methods=["GET", "POST", "PUT"], allow_headers=["*"])
 app.include_router(evaluation_router)
+
+
+def require_not_demo() -> None:
+    if DEMO_MODE:
+        raise HTTPException(403, "Disabled in demo mode")
+
+
+def require_ai_enabled() -> None:
+    if DEMO_MODE:
+        raise HTTPException(403, "Disabled in demo mode")
+    if NO_AI:
+        raise HTTPException(403, "AI is disabled by NO_AI")
 
 
 def current_profile(session: Session) -> Profile | None:
@@ -76,6 +77,11 @@ def health() -> dict:
     return {"ok": True}
 
 
+@app.get("/config")
+def get_config() -> dict:
+    return {"demo": DEMO_MODE, "ai_enabled": not DEMO_MODE and not NO_AI}
+
+
 @app.get("/profile")
 def get_profile(session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
@@ -84,7 +90,7 @@ def get_profile(session: Session = Depends(get_session)) -> dict:
     return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json), "resume_version": profile.resume_hash[:12], "updated_at": profile.updated_at.isoformat().replace("+00:00", "Z")}
 
 
-@app.post("/resume")
+@app.post("/resume", dependencies=[Depends(require_not_demo)])
 async def upload_resume(file: UploadFile = File(...), session: Session = Depends(get_session)) -> dict:
     content = await file.read(5_000_001)
     text = extract_text(file.filename or "", content)
@@ -108,7 +114,7 @@ async def upload_resume(file: UploadFile = File(...), session: Session = Depends
     return {"uploaded": True, "filename": profile.filename, "skills": json.loads(profile.skills_json), "resume_version": profile.resume_hash[:12]}
 
 
-@app.post("/jobs/refresh")
+@app.post("/jobs/refresh", dependencies=[Depends(require_not_demo)])
 async def refresh_jobs(force_archive: bool = False, session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     if not profile:
@@ -220,11 +226,11 @@ async def refresh_jobs(force_archive: bool = False, session: Session = Depends(g
 @app.get("/jobs")
 def list_jobs(session: Session = Depends(get_session)) -> dict:
     jobs = session.exec(select(Job).where(Job.archived == False)).all()  # noqa: E712
-    coverage = [board.summary(sum(job.source_key.startswith(f"{board.key}:") for job in jobs)) for board in configured_sources()]
+    coverage = [] if DEMO_MODE else [board.summary(sum(job.source_key.startswith(f"{board.key}:") for job in jobs)) for board in configured_sources()]
     profile = current_profile(session)
     evidence = profile_evidence(session, profile) if profile else None
     jobs = rank_jobs(jobs, evidence)
-    links = external_searches(json.loads(profile.skills_json) if profile else [])
+    links = [] if DEMO_MODE else external_searches(json.loads(profile.skills_json) if profile else [])
     return {"jobs": [job_payload(job, evidence) for job in jobs], "coverage": coverage, "external_searches": links}
 
 
@@ -241,7 +247,7 @@ def list_archived_jobs(session: Session = Depends(get_session)) -> dict:
     } for job in jobs]}
 
 
-@app.post("/jobs/{job_id}/analyze")
+@app.post("/jobs/{job_id}/analyze", dependencies=[Depends(require_ai_enabled)])
 async def analyze_job(job_id: int, session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     job = session.get(Job, job_id)
@@ -284,7 +290,7 @@ async def analyze_job(job_id: int, session: Session = Depends(get_session)) -> d
     return job_payload(job, profile_evidence(session, profile))
 
 
-@app.post("/research", status_code=202)
+@app.post("/research", status_code=202, dependencies=[Depends(require_ai_enabled)])
 async def start_research(background_tasks: BackgroundTasks, force: bool = False, session: Session = Depends(get_session)) -> dict:
     profile = current_profile(session)
     if not profile:

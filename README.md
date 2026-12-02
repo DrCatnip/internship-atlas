@@ -24,6 +24,10 @@ npm run dev
 
 Open `http://127.0.0.1:5173`. Upload a text-based PDF or UTF-8 TXT resume. The upload starts a job refresh automatically. To use the AI review button, put your own Groq key in `.env` as `GROQ_API_KEY=...`. The ranking itself works without a key.
 
+## Demo mode
+
+Set `DEMO_MODE=true` in `.env` and restart the backend to use the isolated `data/demo.db`, which is selected regardless of `DATABASE_URL`. Startup idempotently seeds a fictional resume and 40 clearly labeled demo internships; no live job boards or model APIs are called, and resume upload, refresh, AI review, and research are disabled. Job browsing, archived roles, and evaluations continue to use only the demo database. Set `NO_AI=true` instead to disable review and research while keeping normal real-data workflows. `GET /config` reports the active mode.
+
 ## Research agent
 
 After jobs are fetched, choose **Start AI research**. This explicitly sends extracted resume text and selected job descriptions to Groq; opening the app or refreshing jobs does not start AI research. The resume remains the only required profile input.
@@ -105,7 +109,7 @@ To insert the measured result in the marked section below, use the same command 
 
 Set a variable to an empty value to disable that feed. Resume upload remains the only required user input. Internships are identified by explicit title keywords or, when provided by Lever/Ashby, the employment type. Hidden Ashby postings are excluded. Listings are global; location and work authorization still need checking.
 
-After a board is fetched completely, roles absent from that board are archived only after `ARCHIVE_GRACE_DAYS` days since `last_seen` (default 14). A small-snapshot guard skips archiving when a complete fetch returns less than `ARCHIVE_MIN_RATIO` (default 0.5) of the board's previous active roles, provided that previous count was at least four. Failed, incomplete, and disabled boards never trigger archiving; reappearing roles are restored and their data is retained.
+After a board is fetched completely, roles absent from that board are archived only after `ARCHIVE_GRACE_DAYS` days since `last_seen` (default 14). A small-snapshot guard skips archiving when a complete fetch returns less than `ARCHIVE_MIN_RATIO` (default 0.5) of the board's previous active roles, provided that previous count was at least four. Failed, incomplete, and disabled boards never trigger archiving; reappearing roles are restored and their data is retained. POST /jobs/refresh?force_archive=true bypasses the small-snapshot guard (for example after a seasonal drop in postings); failed, partial, and unconfigured boards still never archive, and the response reports "forced": true.
 
 The app also provides external search links for **LinkedIn, Indeed, Internshala, Google Careers, Microsoft Careers, and Amazon Jobs**. These open the provider's own site. **Those listings are not imported, scored, or counted.** LinkedIn's talent APIs require approved access, Indeed's documented integrations are partner/employer oriented, and no supported Internshala search API has been configured. The LinkedIn and Indeed links use one recognized skill as a search term; no resume text or contact information is put in the URL.
 

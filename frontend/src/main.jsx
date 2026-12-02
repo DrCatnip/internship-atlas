@@ -22,6 +22,7 @@ function EligibilityNote({ value }) {
 }
 
 function App() {
+  const [config, setConfig] = useState(null);
   const [profile, setProfile] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [archivedJobs, setArchivedJobs] = useState([]);
@@ -42,11 +43,18 @@ function App() {
   }
 
   useEffect(() => {
-    Promise.all([request('/profile'), request('/jobs'), request('/research/latest'), request('/jobs/archived')])
-      .then(async ([p, j, r, archived]) => {
+    const configRequest = request('/config')
+      .then((mode) => ({
+        demo: mode.demo === true,
+        ai_enabled: typeof mode.ai_enabled === 'boolean' ? mode.ai_enabled : true,
+      }))
+      .catch(() => ({ demo: false, ai_enabled: true }));
+    Promise.all([configRequest, request('/profile'), request('/jobs'), request('/research/latest'), request('/jobs/archived')])
+      .then(async ([mode, p, j, r, archived]) => {
+        setConfig(mode);
         setResearch(r);
         setProfile(p); setJobs(j.jobs); setArchivedJobs(archived.jobs || []); setCoverage(j.coverage || []); setSearchLinks(j.external_searches || []);
-        if (p.uploaded) {
+        if (p.uploaded && !mode.demo) {
           setBusy('Finding internships');
           try {
             const result = await request('/jobs/refresh', { method: 'POST' });
@@ -129,17 +137,19 @@ function App() {
   return <div className="shell">
     <header className="topbar"><div className="brand"><span className="brand-mark">✳</span> Internship Atlas</div><nav className="view-tabs" aria-label="App views"><button className={view === 'discover' ? 'active' : ''} onClick={() => setView('discover')}>Discover</button><button className={view === 'evaluate' ? 'active' : ''} disabled={!profile?.uploaded} onClick={() => setView('evaluate')}>Evaluate ranking</button></nav></header>
     <main>
+      {config?.demo && <div className="mode-banner" role="status">Demo mode: fictional data, no AI or network calls.</div>}
+      {config && !config.demo && !config.ai_enabled && <div className="mode-note">Local ranking only.</div>}
       <div hidden={view !== 'discover'}>
-      <section className="hero"><div className="eyebrow">PERSONAL INTERNSHIP DISCOVERY</div><h1>Find the roles that<br/><em>fit your story.</em></h1><p>One resume. Fresh internships. Clear reasons for every match.</p></section>
-      <section className="upload-panel" aria-label="Resume upload"><div><div className="section-kicker">01 / YOUR PROFILE</div><h2>{profile?.uploaded ? 'Your resume is ready' : 'Start with your resume'}</h2><p>{profile?.uploaded ? `${profile.filename} · ${profile.skills?.length || 0} recognized skills` : 'Upload a text based PDF or TXT resume. We’ll find and rank internships automatically.'}</p></div><label className={`upload-button ${busy ? 'disabled' : ''}`}>{profile?.uploaded ? 'Replace resume' : 'Choose resume'}<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={upload} disabled={!!busy}/><span aria-hidden="true">↗</span></label></section>
+      <section className="hero"><div className="eyebrow">{config?.demo ? 'FICTIONAL DEMO DATA' : 'PERSONAL INTERNSHIP DISCOVERY'}</div><h1>Find the roles that<br/><em>fit your story.</em></h1><p>One resume. Fresh internships. Clear reasons for every match.</p></section>
+      <section className="upload-panel" aria-label="Resume profile"><div><div className="section-kicker">01 / YOUR PROFILE</div><h2>{profile?.uploaded ? 'Your resume is ready' : 'Start with your resume'}</h2><p>{profile?.uploaded ? `${profile.filename} · ${profile.skills?.length || 0} recognized skills` : 'Upload a text based PDF or TXT resume. We’ll find and rank internships automatically.'}</p></div><label className={`upload-button ${busy || config === null || config?.demo ? 'disabled' : ''}`} title={config?.demo ? 'Disabled in demo mode' : undefined} aria-disabled={!!config?.demo || config === null}>{config?.demo ? 'Upload disabled' : profile?.uploaded ? 'Replace resume' : 'Choose resume'}<input type="file" accept=".pdf,.txt,application/pdf,text/plain" onChange={upload} disabled={!!busy || config === null || !!config?.demo}/><span aria-hidden="true">↗</span></label></section>
       </div>
       {profile?.uploaded && <div hidden={view !== 'evaluate'}><EvaluationPanel key={profile.resume_version} api={API} request={request}/></div>}
-      {profile?.uploaded && view === 'discover' && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" disabled={!!busy} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
-      <ResearchPanel research={research} error={researchError} onRetry={() => beginResearch(true)} disabled={!!busy || jobs.length === 0}/>
+      {profile?.uploaded && view === 'discover' && <><section className="results-heading"><div><div className="section-kicker">02 / DISCOVER</div><h2>Internships for you <sup>{jobs.length}</sup></h2><p>Scores are a starting point. Read the posting before you apply.</p></div><button className="text-button" title={config?.demo ? 'Disabled in demo mode' : undefined} disabled={!!busy || config === null || !!config?.demo} onClick={refresh}>Refresh jobs <span aria-hidden="true">↻</span></button></section>
+      <ResearchPanel research={research} error={researchError} onRetry={() => beginResearch(true)} disabled={!!busy || jobs.length === 0} aiEnabled={config?.ai_enabled !== false} demo={!!config?.demo}/>
       {coverage.length > 0 && <section className="coverage" aria-label="Company coverage"><strong>Searching {coverage.length} company boards across {new Set(coverage.map(source => source.source)).size} feeds</strong><p>Imported internships from company career pages. A company with zero internships may have openings later.</p>{['Greenhouse', 'Lever', 'Ashby'].map(provider => <section className="provider" key={provider}><h3>{provider}</h3><div>{coverage.filter(source => source.source === provider).map(source => <span key={source.key}>{source.company} <b>{source.status === 'unavailable' ? 'unavailable' : source.count}</b></span>)}</div></section>)}</section>}
       {searchLinks.length > 0 && <section className="external-search" aria-label="Additional internship searches"><strong>Explore major job sites and employers</strong><p>These links open searches on other sites. Their listings are not imported or included in the result count.</p><div>{searchLinks.map(link => <a key={link.name} href={link.url} target="_blank" rel="noreferrer"><small>{link.kind}</small>{link.name} ↗</a>)}</div></section>}
       {jobs.length > 0 && <div className="filters"><button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>All roles ({jobs.length})</button><button className={filter === 'strong' ? 'active' : ''} onClick={() => setFilter('strong')}>60+ matches ({jobs.filter(job => job.score >= 60).length})</button></div>}
-      <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags"><span className="source-tag">{job.source}</span>{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div><EligibilityNote value={job.eligibility}/>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button onClick={() => analyze(job.id)} disabled={!!busy}>{job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
+      <div className="job-list">{visible.map((job, index) => <article className="job" key={job.id}><div className="job-rank">{String(index + 1).padStart(2, '0')}</div><div className="job-main"><div className="job-company">{job.company} <span>·</span> {job.location}</div><h3>{job.title}</h3><div className="tags"><span className="source-tag">{job.source}</span>{job.matched_skills.slice(0, 4).map((skill) => <span key={skill}>{skill}</span>)}</div><EligibilityNote value={job.eligibility}/>{job.reason && <p className="reason">{job.reason}</p>}{job.missing_skills.length > 0 && <p className="gaps">Skills to explore: {job.missing_skills.slice(0, 4).join(', ')}</p>}<div className="actions"><a href={job.url} target="_blank" rel="noreferrer">View posting ↗</a><button title={config?.demo ? 'Disabled in demo mode' : !config?.ai_enabled ? 'Disabled by NO_AI' : undefined} disabled={!!busy || !!config?.demo || !config?.ai_enabled} onClick={() => analyze(job.id)}>{config?.demo || !config?.ai_enabled ? 'AI review disabled' : job.score_source === 'AI' ? 'Refresh AI review' : 'Get AI review'}</button></div></div><div className="score"><strong>{job.score ?? '—'}</strong><span>/ 100</span><small>{job.score_source} match</small></div></article>)}</div>
       {jobs.length === 0 && !busy && <div className="empty">No internships found yet. Try “Refresh jobs” to check the configured boards.</div>}</>}
       {profile?.uploaded && view === 'discover' && <details className="archived-roles"><summary><span>Archived roles</span><span className="archived-count">{archivedJobs.length}</span></summary><p className="archived-note">No longer listed on the company's job board. Archiving does not mean an application was rejected.</p>{archivedJobs.length > 0 ? <div className="archived-list">{archivedJobs.map(job => <article className="archived-role" key={job.id}><div><div className="job-company">{job.company} <span>·</span> {job.source}</div><a href={job.url} target="_blank" rel="noreferrer">{job.title}</a></div><time dateTime={job.last_seen}>Last seen {new Date(job.last_seen).toLocaleDateString()}</time></article>)}</div> : <p className="archived-empty">No archived roles.</p>}</details>}
       {busy && <div className="message" role="status"><span className="spinner"/> {busy}…</div>}
