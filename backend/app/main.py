@@ -122,10 +122,23 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
             raise ValueError
     except ValueError as exc:
         raise HTTPException(500, "ARCHIVE_GRACE_DAYS must be a non-negative integer") from exc
+    try:
+        archive_min_ratio = float(os.getenv("ARCHIVE_MIN_RATIO", "0.5"))
+        if not 0 <= archive_min_ratio <= 1:
+            raise ValueError
+    except ValueError as exc:
+        raise HTTPException(500, "ARCHIVE_MIN_RATIO must be between 0 and 1") from exc
+    previous_counts = {board.key: 0 for board in boards}
+    for job in session.exec(select(Job).where(Job.archived == False)).all():  # noqa: E712
+        for board in boards:
+            if job.source_key.startswith(f"{board.key}:"):
+                previous_counts[board.key] += 1
+                break
     results: list[dict] = []
     failures: list[str] = []
     sources: list[dict] = []
     successful_boards: set[str] = set()
+    suspicious_boards: list[dict] = []
     semaphore = asyncio.Semaphore(4)
     async with httpx.AsyncClient(timeout=20) as client:
         fetchers = {"Greenhouse": fetch_board, "Lever": fetch_lever_board, "Ashby": fetch_ashby_board}
@@ -143,11 +156,20 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
         for board, fetch_result, failure in await asyncio.gather(*(collect(board) for board in boards)):
             records = fetch_result.records if fetch_result else []
             results.extend(records)
-            if fetch_result and fetch_result.complete is True:
-                successful_boards.add(board.key)
-            elif fetch_result:
+            suspicious = bool(fetch_result and previous_counts[board.key] >= 4 and len(records) < archive_min_ratio * previous_counts[board.key])
+            if suspicious:
+                suspicious_boards.append({"board": board.key, "previous": previous_counts[board.key], "current": len(records)})
+            if fetch_result is None:
+                status = "unavailable"
+            elif fetch_result.complete is not True:
                 failure = "IncompleteFetch"
-            sources.append(board.summary(len(records), "unavailable" if failure and not fetch_result else "partial" if failure else "checked"))
+                status = "partial"
+            elif suspicious:
+                status = "suspicious"
+            else:
+                successful_boards.add(board.key)
+                status = "checked"
+            sources.append(board.summary(len(records), status))
             if failure:
                 failures.append(f"{board.key}: {failure}")
     if failures and len(failures) == len(boards):
@@ -192,7 +214,7 @@ async def refresh_jobs(session: Session = Depends(get_session)) -> dict:
     except SQLAlchemyError as exc:
         session.rollback()
         raise HTTPException(500, "Could not save fetched jobs") from exc
-    return {"fetched": len(results), "new": new_count, "archived": archived_count, "restored": restored_count, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
+    return {"fetched": len(results), "new": new_count, "archived": archived_count, "restored": restored_count, "suspicious_boards": suspicious_boards, "boards": [board.key for board in boards], "errors": failures, "sources": sources}
 
 
 @app.get("/jobs")

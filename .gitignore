@@ -10,4 +10,4 @@ data/
 .npm-cache/
 backend/test-tmp/
 backend/pytest-cache-files-*/
-
+.vscode/

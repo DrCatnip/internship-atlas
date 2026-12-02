@@ -40,6 +40,24 @@ def _greenhouse_request(request: httpx.Request, jobs: dict[str, list[dict]]) -> 
     return httpx.Response(200, json={"jobs": jobs.get(board, [])})
 
 
+def _greenhouse_roles(board: str, count: int) -> list[dict]:
+    return [{
+        "id": f"{board}-{index}",
+        "title": f"Python Intern {index}",
+        "absolute_url": f"https://example.com/{board}/{index}",
+        "content": "Python APIs",
+        "location": {"name": "Remote"},
+    } for index in range(count)]
+
+
+def _seed_old_greenhouse_roles(client: TestClient, board: str, count: int) -> list[int]:
+    return [
+        _insert_old_job(client, record["source_key"], 20, record=record)
+        for raw in _greenhouse_roles(board, count)
+        if (record := normalize_greenhouse(board, raw))
+    ]
+
+
 def test_resume_fetch_rank_and_dedupe(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     async def fake_fetch(_client, board):
         assert board == "example"
@@ -150,7 +168,7 @@ def test_validated_review_cache_reuses_across_resume_switches(client: TestClient
     assert calls == 2
 
 
-def _insert_old_job(client: TestClient, source_key: str, age_days: int, ai_score: int = 73, record: dict | None = None) -> int:
+def _insert_old_job(client: TestClient, source_key: str, age_days: int, ai_score: int = 73, record: dict | None = None, archived: bool = False) -> int:
     dependency = client.app.dependency_overrides[get_session]()
     session = next(dependency)
     fields = record or {
@@ -161,7 +179,7 @@ def _insert_old_job(client: TestClient, source_key: str, age_days: int, ai_score
         "url": f"https://example.com/{source_key.rsplit(':', 1)[-1]}",
         "content_hash": f"hash-{source_key}",
     }
-    job = Job(**fields, last_seen=FROZEN_NOW - timedelta(days=age_days), ai_score=ai_score, ai_reason="Existing review")
+    job = Job(**fields, last_seen=FROZEN_NOW - timedelta(days=age_days), archived=archived, ai_score=ai_score, ai_reason="Existing review")
     session.add(job)
     session.commit()
     job_id = job.id
@@ -189,6 +207,7 @@ def _upload_refresh_resume(client: TestClient) -> None:
 
 def test_refresh_archives_only_jobs_strictly_older_than_fourteen_days(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("ARCHIVE_GRACE_DAYS", raising=False)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0")
     _freeze_refresh_time(monkeypatch)
     _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": []}))
     _upload_refresh_resume(client)
@@ -300,6 +319,147 @@ def test_refresh_uses_configured_archive_grace_days(client: TestClient, monkeypa
     assert response.status_code == 200
     assert response.json()["archived"] == 1
     assert _read_job(client, stale_id).archived is True
+
+
+def test_refresh_small_snapshot_guard_blocks_30_percent_snapshot(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0.5")
+    returning_role = {
+        "id": "returning",
+        "title": "Python Intern",
+        "absolute_url": "https://example.com/example/returning",
+        "content": "Python APIs",
+        "location": {"name": "Remote"},
+    }
+    raw_roles = _greenhouse_roles("example", 2) + [returning_role]
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": raw_roles}))
+    _upload_refresh_resume(client)
+    job_ids = _seed_old_greenhouse_roles(client, "example", 10)
+    returning_record = normalize_greenhouse("example", returning_role)
+    returning_id = _insert_old_job(client, returning_record["source_key"], 20, record=returning_record, archived=True)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 0
+    assert response.json()["restored"] == 1
+    assert response.json()["suspicious_boards"] == [{"board": "greenhouse:example", "previous": 10, "current": 3}]
+    assert all(_read_job(client, job_id).archived is False for job_id in job_ids)
+    assert all(_stored_time(_read_job(client, job_id).last_seen) == FROZEN_NOW for job_id in job_ids[:2])
+    assert _read_job(client, returning_id).archived is False
+    assert _stored_time(_read_job(client, returning_id).last_seen) == FROZEN_NOW
+
+
+def test_refresh_80_percent_snapshot_archives_old_absent_roles(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0.5")
+    raw_roles = _greenhouse_roles("example", 8)
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": raw_roles}))
+    _upload_refresh_resume(client)
+    job_ids = _seed_old_greenhouse_roles(client, "example", 10)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 2
+    assert response.json()["suspicious_boards"] == []
+    assert all(_read_job(client, job_id).archived is False for job_id in job_ids[:8])
+    assert all(_read_job(client, job_id).archived is True for job_id in job_ids[8:])
+
+
+def test_refresh_small_snapshot_guard_does_not_apply_below_four_previous_roles(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0.5")
+    raw_roles = _greenhouse_roles("example", 1)
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": raw_roles}))
+    _upload_refresh_resume(client)
+    job_ids = _seed_old_greenhouse_roles(client, "example", 3)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 2
+    assert response.json()["suspicious_boards"] == []
+    assert _read_job(client, job_ids[0]).archived is False
+    assert all(_read_job(client, job_id).archived is True for job_id in job_ids[1:])
+
+
+def test_refresh_small_snapshot_guard_can_be_disabled(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0")
+    raw_roles = _greenhouse_roles("example", 3)
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"example": raw_roles}))
+    _upload_refresh_resume(client)
+    job_ids = _seed_old_greenhouse_roles(client, "example", 10)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 7
+    assert response.json()["suspicious_boards"] == []
+    assert all(_read_job(client, job_id).archived is False for job_id in job_ids[:3])
+    assert all(_read_job(client, job_id).archived is True for job_id in job_ids[3:])
+
+
+def test_refresh_small_snapshot_guard_does_not_block_healthy_board_archiving(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("GREENHOUSE_BOARDS", "healthy,small")
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", "0.5")
+    healthy_roles = _greenhouse_roles("healthy", 8)
+    small_roles = _greenhouse_roles("small", 3)
+    _mock_refresh_http(monkeypatch, lambda request: _greenhouse_request(request, {"healthy": healthy_roles, "small": small_roles}))
+    _upload_refresh_resume(client)
+    healthy_ids = _seed_old_greenhouse_roles(client, "healthy", 10)
+    small_ids = _seed_old_greenhouse_roles(client, "small", 10)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 2
+    assert response.json()["suspicious_boards"] == [{"board": "greenhouse:small", "previous": 10, "current": 3}]
+    assert all(_read_job(client, job_id).archived is False for job_id in healthy_ids[:8])
+    assert all(_read_job(client, job_id).archived is True for job_id in healthy_ids[8:])
+    assert all(_read_job(client, job_id).archived is False for job_id in small_ids)
+
+
+@pytest.mark.parametrize("value", ["-0.01", "1.01", "not-a-number", "nan"])
+def test_refresh_rejects_invalid_archive_min_ratio(client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str):
+    monkeypatch.setenv("ARCHIVE_MIN_RATIO", value)
+    _upload_refresh_resume(client)
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 500
+    assert response.json()["detail"] == "ARCHIVE_MIN_RATIO must be between 0 and 1"
+
+
+def test_refresh_later_lever_http_error_discards_partial_snapshot_for_archiving(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    _freeze_refresh_time(monkeypatch)
+    monkeypatch.setenv("GREENHOUSE_BOARDS", "healthy")
+    monkeypatch.setenv("LEVER_BOARDS", "example")
+
+    def handler(request):
+        if request.url.host == "api.lever.co":
+            if request.url.params["skip"] == "0":
+                return httpx.Response(200, json=[{"id": str(index), "text": "Senior Engineer"} for index in range(100)])
+            return httpx.Response(503, json={"error": "temporarily unavailable"})
+        return _greenhouse_request(request, {"healthy": []})
+
+    requests = _mock_refresh_http(monkeypatch, handler)
+    _upload_refresh_resume(client)
+    lever_ids = [
+        _insert_old_job(client, f"lever:example:{index}", 20)
+        for index in range(5)
+    ]
+
+    response = client.post("/jobs/refresh")
+
+    assert response.status_code == 200
+    assert response.json()["archived"] == 0
+    assert response.json()["errors"] == ["lever:example: HTTPStatusError"]
+    assert any("skip=0" in url for url in requests)
+    assert any("skip=100" in url for url in requests)
+    assert all(_read_job(client, job_id).archived is False for job_id in lever_ids)
 
 
 def test_refresh_restores_reappearing_job_and_preserves_its_data(client: TestClient, monkeypatch: pytest.MonkeyPatch):
