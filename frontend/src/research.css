@@ -13,6 +13,7 @@
 .shortlist-top{display:flex;justify-content:space-between;gap:10px;font-size:10px;color:#718567}
 .shortlist h3{font-family:'Playfair Display',Georgia,serif;font-size:20px;font-weight:500;margin:14px 0 8px}
 .shortlist a{color:#294c38;text-decoration:none}
+.shortlist .fictional-posting{color:#849085;font:inherit}
 .shortlist p,.shortlist li{font-size:11px;line-height:1.7;color:#627160}
 .shortlist ul{padding-left:16px}
 .shortlist blockquote{margin:5px 0 12px;border-left:2px solid #cbd5c4;padding-left:9px;color:#7c8875}

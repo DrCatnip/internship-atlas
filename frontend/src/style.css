@@ -2,6 +2,9 @@
 .mode-banner,.mode-note{border-bottom:1px solid #d7d9d1;padding:10px 0;color:#68766b;font-size:12px}
 .mode-banner{border-top:1px solid #d7d9d1}
 .mode-note{color:#56705a}
+.fictional-posting{display:inline-block;color:#849085;font-size:12px;font-weight:500}
+.actions .fictional-posting{font-size:12px}
+.archived-role .fictional-posting{margin-top:7px;font-family:'Playfair Display',Georgia,serif;font-size:18px}
 .archived-roles{border-top:1px solid #cbd1c7;margin-top:30px}
 .archived-roles summary{display:flex;justify-content:space-between;align-items:center;list-style:none;border-bottom:1px solid #d8dcd3;padding:16px 4px;color:#365441;font-size:13px;font-weight:600;cursor:pointer}
 .archived-roles summary::-webkit-details-marker{display:none}
